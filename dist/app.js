@@ -121,6 +121,18 @@ function renderBoard(){
   const table=readyByRow.get(row.id)?.find(t=>t!==firstTable);
   if(table){backup=row;backupTable=table;break;}
  }
+ const ranked=ordered.slice(0,8).map((row,index)=>{
+  const table=readyByRow.get(row.id)?.[0];
+  const detail='Section '+(row.section||'—')+' · '+(table?'Table '+table.id+' · READY':'No ready table');
+  return `<li><span class="rotation-rank" aria-hidden="true">#${index+1}</span><div><strong>${esc(C.staffName(row.server))}</strong><small>${esc(detail)}</small></div></li>`;
+ });
+ const upcoming=$('boardRotationOrder'),floorOrder=$('floorRotationOrder');
+ upcoming.innerHTML=ranked.slice(1).join('');
+ upcoming.hidden=ranked.length<2;
+ $('firstRank').hidden=!next;
+ floorOrder.querySelector('ol').innerHTML=ranked.join('');
+ floorOrder.querySelector('summary').textContent='View rotation (1–'+ranked.length+')';
+ floorOrder.hidden=ranked.length<2;
  $('nextName').textContent=C.staffName(next?.server)||'—';
  showFloorServer('floorNextName','floorNextDetail',next,firstTable,'No server in rotation');
  showFloorServer('floorBackupName','floorBackupDetail',backup,backupTable,'No other ready table');

@@ -438,3 +438,50 @@ html[data-guest-lists="paused"] [data-pane="waiting"],
 html[data-guest-lists="paused"] [data-op="reservations"],
 html[data-guest-lists="paused"] #waiting { display: none; }
 html[data-guest-lists="paused"] nav { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+
+/* Upcoming turns on Board and the compact Floor control. */
+.rotation-order {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+  gap: .4rem;
+  margin: .5rem 0;
+  padding: 0;
+  list-style: none;
+}
+.rotation-order[hidden], .floor-rotation-order[hidden], #firstRank[hidden] { display: none; }
+.rotation-order li {
+  display: flex;
+  align-items: baseline;
+  gap: .55rem;
+  min-width: 0;
+  padding: .5rem .65rem;
+  border: 1px solid #345368;
+  border-radius: .5rem;
+  background: #102b3c;
+  color: #f0f6fa;
+  overflow-wrap: anywhere;
+}
+.rotation-rank { flex: none; color: #ffd457; font-weight: 800; font-variant-numeric: tabular-nums; }
+.rotation-order strong, .rotation-order small { display: block; }
+.rotation-order strong { font-size: clamp(1.05rem, 1.25vw, 1.45rem); line-height: 1.15; }
+.rotation-order small { margin-top: .2rem; color: #c0d4df; font-size: 1rem; line-height: 1.2; }
+.floor-rotation-order { position: relative; margin-top: .35rem; }
+.floor-rotation-order summary { cursor: pointer; padding: .25rem 0; font-weight: 750; }
+.floor-rotation-order[open] { z-index: 12; }
+.floor-rotation-order .rotation-order {
+  position: absolute;
+  right: 0;
+  width: min(35rem, 88vw);
+  max-height: 45vh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  margin: .15rem 0 0;
+  padding: .45rem;
+  border: 1px solid #b77812;
+  border-radius: .6rem;
+  background: #fff4cc;
+}
+@media (max-width: 600px) {
+  .rotation-order { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .rotation-order li { gap: .35rem; padding: .4rem; }
+}
