@@ -93,11 +93,30 @@ function drawWizard(){const w=wizard;if(!w)return;const titles=['Choose Table','
 
 function sectionOrder(a,b){return C.sectionOrder(a,b);}
 function nextRow(){return C.nextBoardRow(shiftBoard());}
-function showFloorServer(nameId,detailId,row,table,empty){
- const name=C.staffName(row?.server)||'—';
- const detail=row?['Section '+(row.section||'—'),table?'Table '+table.id+' · READY':'No ready table'].join(' · '):empty;
- if($(nameId).textContent!==name)$(nameId).textContent=name;
- if($(detailId).textContent!==detail)$(detailId).textContent=detail;
+function floorTableDetail(row,table){
+ return 'Section '+(row.section||'—')+' · '+(table?'Table '+table.id+' · READY':'No ready table');
+}
+function renderFloorRotation(ordered,readyByRow){
+ const list=$('floorRotationOrder'),rows=ordered.slice(0,10);
+ while(list.children.length>rows.length)list.lastElementChild.remove();
+ rows.forEach((row,index)=>{
+  let item=list.children[index];
+  if(!item){
+   item=document.createElement('li');
+   item.innerHTML='<span class="floor-rank" aria-hidden="true">#'+(index+1)+'</span><strong></strong><small></small><span class="floor-compact-table" aria-hidden="true"></span>';
+   if(index===0){
+    item.querySelector('strong').id='floorNextName';
+    item.querySelector('small').id='floorNextDetail';
+   }
+   list.appendChild(item);
+  }
+  item.querySelector('strong').textContent=C.staffName(row.server);
+  const table=readyByRow.get(row.id)?.[0];
+  item.querySelector('small').textContent=floorTableDetail(row,table);
+  const section=row.section==='BAR'?'Bar':'S'+(row.section||'—');
+  item.querySelector('.floor-compact-table').textContent=section+' · '+(table?table.id:'None ready');
+ });
+ $('floorRotationEmpty').hidden=rows.length>0;
 }
 function renderBoard(){
  const b=shiftBoard();if(!b)return false;
@@ -121,21 +140,11 @@ function renderBoard(){
   const table=readyByRow.get(row.id)?.find(t=>t!==firstTable);
   if(table){backup=row;backupTable=table;break;}
  }
- const ranked=ordered.slice(0,8).map((row,index)=>{
-  const table=readyByRow.get(row.id)?.[0];
-  const detail='Section '+(row.section||'—')+' · '+(table?'Table '+table.id+' · READY':'No ready table');
-  return `<li><span class="rotation-rank" aria-hidden="true">#${index+1}</span><div><strong>${esc(C.staffName(row.server))}</strong><small>${esc(detail)}</small></div></li>`;
- });
- const upcoming=$('boardRotationOrder'),floorOrder=$('floorRotationOrder');
- upcoming.innerHTML=ranked.slice(1).join('');
- upcoming.hidden=ranked.length<2;
- $('firstRank').hidden=!next;
- floorOrder.querySelector('ol').innerHTML=ranked.join('');
- floorOrder.querySelector('summary').textContent='View rotation (1–'+ranked.length+')';
- floorOrder.hidden=ranked.length<2;
+ renderFloorRotation(ordered,readyByRow);
  $('nextName').textContent=C.staffName(next?.server)||'—';
- showFloorServer('floorNextName','floorNextDetail',next,firstTable,'No server in rotation');
- showFloorServer('floorBackupName','floorBackupDetail',backup,backupTable,'No other ready table');
+ $('floorBackupName').textContent=C.staffName(backup?.server)||'—';
+ $('floorBackupDetail').textContent=backup?floorTableDetail(backup,backupTable):'No other ready table';
+ $('floorReadyBackup').hidden=!!firstTable||!backup;
  $('nextMeta').textContent=next?'BOX '+(C.rotationTurns(next)+1)+' · SECTION '+next.section+' · '+C.boardTableCount(next)+' TABLES · BEEPER '+(next.beeper||'—'):'Set a formation to begin';$('nextReady').textContent=next?'READY TABLES · '+available.length+' AVAILABLE · '+(available.map(t=>t.id).join(' · ')||'None'):'';$('seatNext').disabled=!next||!connection?.connected||connection.busy;$('seatNext').onclick=()=>openSeatWizard({rowId:next?.id||''});$('teamCount').textContent=active.length+' active';
  $('boardRows').innerHTML=active.length?active.map(r=>{const cells=r.entries.flatMap(e=>e.kind==='party'?[`<button class="turn party" data-party-table="${esc(e.primary)}" title="${esc(e.primary)} · ${e.people} guests"><b>${esc(e.primary)}</b><small>${e.people} guests</small></button>`,...Array.from({length:Math.ceil(e.people/4)-1},()=>`<button class="turn party continuation" data-party-table="${esc(e.primary)}" title="${esc(e.primary)} · ${e.people} guests · same party"><b>${esc(e.primary)}</b><small>same party</small></button>`)]:[`<button class="turn ${e.kind}" ${e.kind==='manual'?`data-unskip="${esc(e.id)}" data-row="${esc(r.id)}"`:''} title="${e.kind==='auto'?'BAR AUTO':'MANUAL'} SKIP"><b>SKIP</b></button>`]);const start=C.startingTurns(r);
  if(start)cells.unshift(...Array.from({length:start},()=>'<div class="turn before-arrival" title="Turn before this server joined">JOIN</div>'));
@@ -365,6 +374,8 @@ async function handleVoiceCommand(value){clearTimeout(toastTimer);$('toast').sty
 async function boot(){initClassic();
  const options=await fetch('./app-config.json',{cache:'no-store'}).then(r=>{if(!r.ok)throw Error('App configuration missing.');return r.json();});
  const guestListsPaused=options.guestListsPaused===true;
+ if(options.floorPartyShortcut===false)$('partyFloorButton').remove();
+ else $('partyFloorButton').hidden=false;
  if(options.hideBeeperShortcut)hiddenOperations.add('beeper');
  if(options.teamToolsHidden){
    hiddenOperations.add('chat');
