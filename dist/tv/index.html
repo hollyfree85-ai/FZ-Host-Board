@@ -50,7 +50,10 @@
           fragment = '#' + saved;
           history.replaceState(history.state, '', fragment);
         }
-        if (!fragment) return;
+        if (!fragment) {
+          window.location.replace('connect.html');
+          return;
+        }
         var key = fragment.slice(1);
         var observer = new MutationObserver(function () {
           var status = document.getElementById('status');
@@ -67,7 +70,8 @@
         // The display replaces the status element when it mounts.
         observer.observe(document.body, {subtree: true, attributes: true, attributeFilter: ['data-state']});
       } catch (error) {
-        // Storage and history may be unavailable in a private TV browser.
+        // Full links remain usable with browser storage disabled.
+        if (!fragment) window.location.replace('connect.html');
       }
     })();
   </script>
