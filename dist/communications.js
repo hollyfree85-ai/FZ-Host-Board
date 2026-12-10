@@ -48,7 +48,7 @@ class HostCommunications{
   const acknowledge=()=>{this.shownReservationAlerts.add(key);try{localStorage.setItem(key,'seen');}catch(_){}card.remove();if(!stack.children.length)stack.remove();};
   card.querySelector('[data-ack]').onclick=acknowledge;card.querySelector('[data-review]').onclick=()=>{acknowledge();this.openReservationDetails(alert.id);};
   stack.appendChild(card);this.positionReservationAlerts();this.reservationSound?.();
-  if(typeof Notification!=='undefined'&&Notification.permission==='granted')try{new Notification(alert.title,{body:alert.name+' · '+alert.people+' guests · '+ReservationFlow.appointmentLabel(alert),tag:key,icon:'./icon-192.png'});}catch(_){}
+  if(typeof Notification!=='undefined'&&Notification.permission==='granted')try{new Notification(alert.title,{body:alert.name+' · '+alert.people+' guests · '+ReservationFlow.appointmentLabel(alert),tag:key,silent:true,icon:'./icon-192.png'});}catch(_){}
  }
  async syncReservationSms(id){if(!this.connection.connected||typeof fetch!=='function')return;try{await fetch('https://juicy-huntsville-reservations.hollyfree85.chatgpt.site/api/sms/sync?id='+encodeURIComponent(id),{method:'POST',signal:AbortSignal.timeout(10000)});}catch(_){} }
  async enableReservationAlerts(){if(typeof Notification==='undefined')return this.toast('This browser supports in-app reservation reminders only.');try{const granted=await Notification.requestPermission();this.toast(granted==='granted'?'RESERVATION NOTIFICATIONS ENABLED':'In-app reservation reminders remain active while the app is open.');}catch(e){this.toast(e.message);}}
