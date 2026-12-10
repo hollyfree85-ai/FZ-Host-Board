@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex,nofollow">
+  <meta name="referrer" content="no-referrer">
+  <title>Connect TV · FZ Server Board</title>
+  <style>
+    * { box-sizing: border-box }
+    body { margin: 0; min-height: 100vh; display: grid; align-content: center; justify-items: center; border-top: 6px solid #bc2538; padding: 24px; background: #f5f7fa; color: #12213a; font: 20px/1.45 system-ui, sans-serif }
+    main { background: white; border: 1px solid #c9d2df; border-radius: 18px; padding: 32px; width: 100%; max-width: 680px }
+    header { color: #354c66; font-weight: 700 }
+    h1 { margin: .5em 0 .15em; line-height: 1.1; font-size: 2em }
+    p { margin: .6em 0 }
+    #digits { display: block; font-size: 72px; font-size: clamp(56px, 12vw, 112px); font-weight: 750; letter-spacing: .06em; font-variant-numeric: tabular-nums; line-height: 1.25; color: #124779 }
+    button,input { font: inherit; border-radius: 8px; padding: 12px 18px }
+    button { background: #124779; color: white; border: 0; cursor: pointer; font-weight: 650 }
+    button:disabled { opacity: .6 }
+    button:focus, input:focus { outline: 4px solid #df9e38; outline-offset: 3px }
+    label { display: block; margin: 16px 0 8px }
+    input { display: block; width: 100%; max-width: 12em; border: 1px solid #899db4; margin-bottom: 16px; font-variant-numeric: tabular-nums }
+    [hidden] { display: none !important }
+  </style>
+</head>
+<body>
+  <main>
+    <header>FZ Server Board</header>
+    <h1 id="heading">Connect this TV</h1>
+    <section id="tv">
+      <p>On your phone, open the staff activation link and enter this code.</p>
+      <output id="digits" aria-label="TV code"></output>
+    </section>
+    <form id="phone" hidden>
+      <label for="input">Enter the six digits shown on your TV.</label>
+      <input id="input" name="code" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="off" placeholder="000000" required>
+      <button id="approve">Connect TV</button>
+    </form>
+    <p id="status" role="status">Getting a code…</p>
+    <button type="button" id="retry" hidden>Get a new code</button>
+  </main>
+  <script>
+  (function () {
+    'use strict';
+    var api = 'https://juicy-huntsville-reservations.hollyfree85.chatgpt.site/api/tv-pair/';
+    var element = function (id) { return document.getElementById(id); };
+    var status = element('status');
+    var retry = element('retry');
+    var session, pollTimer;
+    function request(action, payload, staffKey) {
+      var headers = {'Content-Type': 'application/json'};
+      if (staffKey) headers.Authorization = 'Bearer ' + staffKey;
+      return fetch(api + action, {method:'POST', headers:headers, body:JSON.stringify(payload), cache:'no-store'}).then(function (res) {
+        return res.json().then(function (data) {
+          if (!res.ok) {
+            var error = new Error(data.error || 'Connection failed.');
+            error.status = res.status;
+            throw error;
+          }
+          return data;
+        });
+      });
+    }
+    function phone() {
+      var staffKey = location.hash.slice(1);
+      if (!staffKey) {
+        try { staffKey = localStorage.getItem('FZ-Host-Board/tv/access'); } catch (error) {}
+      }
+      element('tv').hidden = true;
+      element('heading').textContent = 'Activate a TV';
+      if (!staffKey || staffKey.indexOf('tv1.') === 0) {
+        status.textContent = 'Open the full staff activation link on this phone.';
+        return;
+      }
+      var form = element('phone');
+      var button = element('approve');
+      form.hidden = false;
+      status.textContent = '';
+      form.onsubmit = function (event) {
+        event.preventDefault();
+        var code = element('input').value.trim();
+        if (button.disabled || !/^\d{6}$/.test(code)) return;
+        button.disabled = true;
+        status.textContent = 'Connecting…';
+        request('approve', {code:code}, staffKey).then(function () {
+          form.hidden = true;
+          element('heading').textContent = 'TV connected';
+          status.textContent = 'The board will open on your TV. You can close this page.';
+        }).catch(function (error) { status.textContent = error.message; button.disabled = false; });
+      };
+    }
+    function schedulePoll() { pollTimer = setTimeout(poll, 3000); }
+    function poll() {
+      request('status', {session:session}).then(function (data) {
+        if (!data.approved) { status.textContent = 'Waiting for approval on your phone…'; schedulePoll(); return; }
+        status.textContent = 'Opening the board…';
+        location.replace('./#' + data.token);
+      }).catch(function (error) {
+        if (error.status === 410) {
+          element('digits').textContent = '';
+          status.textContent = error.message;
+          retry.hidden = false;
+          retry.focus();
+        } else {
+          status.textContent = 'Reconnecting…';
+          schedulePoll();
+        }
+      });
+    }
+    function start() {
+      clearTimeout(pollTimer);
+      retry.hidden = true;
+      element('digits').textContent = '';
+      status.textContent = 'Getting a code…';
+      if (!session) {
+        var bytes = new Uint8Array(32);
+        window.crypto.getRandomValues(bytes);
+        session = Array.from(bytes, function (b) { return ('0' + b.toString(16)).slice(-2); }).join('');
+      }
+      request('start', {session:session}).then(function (data) {
+        element('digits').textContent = data.code.slice(0,3) + ' ' + data.code.slice(3);
+        status.textContent = 'Waiting for approval on your phone…';
+        schedulePoll();
+      }).catch(function (error) { status.textContent = error.message; retry.hidden = false; retry.focus(); });
+    }
+    if (location.search === '?approve') phone();
+    else { retry.onclick = start; start(); }
+  })();
+  </script>
+</body>
+</html>
