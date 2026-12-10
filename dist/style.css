@@ -250,15 +250,14 @@ nav{grid-template-columns:repeat(5,minmax(0,1fr))}nav button{min-width:0;padding
  list-style:none;padding:0;margin:0;
 }
 .floor-queue li{
- display:grid;grid-template-columns:auto minmax(0,1fr);align-items:baseline;gap:.1rem .35rem;
+ min-width:0;overflow-wrap:anywhere;
  background:white;border:1px solid #afbec9;border-radius:.45rem;padding:.25rem .45rem;line-height:1.1;
 }
 .floor-queue li:first-child{background:#fff4cc;border-color:#ac7300}
 .floor-queue li strong{min-width:0;font-size:clamp(1.25rem,1.7vw,1.5625rem);font-weight:750;overflow-wrap:anywhere}
 .floor-rank{color:#25455c;font-size:clamp(1.0625rem,1.35vw,1.3125rem);font-weight:750}
 .floor-queue li:first-child .floor-rank{color:#785000}
-.floor-compact-table{display:none}
-.floor-queue small,.floor-compact-table{grid-column:1/-1;font-size:clamp(.9375rem,1.1vw,1.125rem);color:#253b4a;overflow-wrap:anywhere}
+.floor-section{font-size:clamp(.9375rem,1.15vw,1.2rem);color:#253b4a;white-space:nowrap}
 .floor-queue p{margin:.25rem 0 0;font-size:clamp(.9375rem,1.1vw,1.125rem)}
 @media(min-width:651px){
  .floor-queue ol:has(>li:nth-child(7):last-child),
@@ -281,8 +280,6 @@ nav{grid-template-columns:repeat(5,minmax(0,1fr))}nav button{min-width:0;padding
 @media(max-width:650px),(max-height:500px) and (orientation:landscape){
  .floor-queue li strong{font-size:1.125rem}
  .floor-rank{font-size:1rem}
- .floor-queue small{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
- .floor-compact-table{display:block;font-size:.9375rem}
 }
 @media(max-height:500px) and (orientation:landscape){
  .floor-controls{grid-template-columns:fit-content(6rem) minmax(0,1fr);max-height:50%;gap:.4rem;padding:calc(44px + env(safe-area-inset-top)) 8px 2px}
@@ -319,8 +316,6 @@ nav{grid-template-columns:repeat(5,minmax(0,1fr))}nav button{min-width:0;padding
  .floor-controls{grid-template-columns:fit-content(12rem) minmax(0,1fr);gap:.5rem;padding-bottom:4px}
  .floor-queue ol:has(>li:nth-child(6):last-child){grid-template-columns:repeat(3,minmax(0,1fr))}
  .floor-queue li strong{font-size:clamp(1.3125rem,1.85vw,1.625rem)}
- .floor-queue small{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
- .floor-compact-table{display:block;font-size:clamp(.9375rem,1.25vw,1.125rem)}
  #floor .floor-layout{display:block!important;overflow:auto!important}
  #floor .floor-map-canvas{min-height:450px}
 }

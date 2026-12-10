@@ -565,7 +565,7 @@ test('AM Board at MIN 19 selects Angela, then Ukie, then Caitlin as their next b
  }finally{p.dom.window.close();}
 });
 
-test('Floor keeps the Board turn and finds the next server with an available table',async()=>{
+test('Floor lists rank, server and section while table availability updates on Board',async()=>{
  const shared=fixture(),live=shared.data.app.live,board=live.shifts.PM;
  const row=(id,name,section)=>({id,server:name,section,cut:false,entries:[]});
  board.rows=[row('first','Angela','2'),row('second','Megan','3'),row('third','Ukie','6')];
@@ -576,22 +576,17 @@ test('Floor keeps the Board turn and finds the next server with an available tab
  const p=await page(shared);
  try{
   const d=p.w.document,read=id=>d.getElementById(id).textContent;
-  assert.equal(read('floorNextName'),'Angela');
-  assert.equal(read('floorNextDetail'),'Section 2 · No ready table');
-  assert.equal(read('floorBackupName'),'Megan');
-  assert.equal(read('floorBackupDetail'),'Section 3 · Table A2 · READY');
-  const db=shared.firebase.apps[0].database(),hold=db.ref('app/reservations/future');
-  await hold.set({date:live.day,time:'20:00',status:'Confirmed',table:'A2'});
-  await waitFor(()=>read('floorBackupName')==='Ukie','skip held table');
-  assert.equal(read('floorBackupDetail'),'Section 6 · Table A3 · READY');
-  await p.w.FZHostApp.send('STATUS',{table:'A3',status:'cleaning'});
-  await waitFor(()=>read('floorBackupDetail')==='No other ready table','all tables unavailable');
-  assert.equal(read('floorBackupName'),'—');
+  const cards=()=>[...d.querySelectorAll('#floorRotationOrder li')].map(item=>item.textContent);
+  const rotation=['#1 Angela (S2)','#2 Megan (S3)','#3 Ukie (S6)'];
+  assert.deepEqual(cards(),rotation);
   assert.equal(read('floorNextName'),read('nextName'));
-  await hold.remove();
+  assert.match(read('nextReady'),/0 AVAILABLE/);
   await p.w.FZHostApp.send('STATUS',{table:'A1',status:'ready'});
-  await waitFor(()=>read('floorNextDetail')==='Section 2 · Table A1 · READY','first server available again');
-  assert.equal(read('floorBackupName'),'Megan');
+  await waitFor(()=>read('nextReady').includes('A1'),'ready table on Board');
+  const hold=shared.firebase.apps[0].database().ref('app/reservations/future');
+  await hold.set({date:live.day,time:'20:00',status:'Confirmed',table:'A1'});
+  await waitFor(()=>read('nextReady').includes('0 AVAILABLE'),'held table omitted on Board');
+  assert.deepEqual(cards(),rotation);
   assert.deepEqual(p.errors,[]);
  }finally{p.dom.window.close();}
 });
@@ -654,7 +649,7 @@ test('staff TV mirrors the displayed Floor cards and selected shift, including z
  const p=await page();
  try{
   const d=p.w.document, mirror=()=>p.shared.data.app.floorRotation;
-  const readCards=()=>Array.from(d.querySelectorAll('#floorRotationOrder li'),li=>({name:li.querySelector('strong').textContent,detail:li.querySelector('.floor-compact-table').textContent}));
+  const readCards=()=>Array.from(d.querySelectorAll('#floorRotationOrder li'),li=>({name:li.querySelector('strong').textContent,detail:li.querySelector('.floor-section').textContent.slice(1,-1)}));
   const check=async shift=>{await waitFor(()=>mirror()?.shift===shift&&JSON.stringify(mirror().cards||[])===JSON.stringify(readCards()),'matching Floor cards');};
   d.querySelector('[data-entry-role="Front Host"]').click();
   d.querySelector('[data-pane="floor"]').click();

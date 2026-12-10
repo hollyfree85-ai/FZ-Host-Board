@@ -116,10 +116,7 @@ function drawWizard(){const w=wizard;if(!w)return;const titles=['Choose Table','
 
 function sectionOrder(a,b){return C.sectionOrder(a,b);}
 function nextRow(){return C.nextBoardRow(shiftBoard());}
-function floorTableDetail(row,table){
- return 'Section '+(row.section||'—')+' · '+(table?'Table '+table.id+' · READY':'No ready table');
-}
-// A TV mirrors the selected Floor, including its exact ready-table choices.
+// Share the rank, server and section displayed on the selected Floor.
 let floorSnapshot=null, floorSelectionAt=0, lastMirrorKey='', mirrorBusy=false;
 function selectFloorRotation(){
  if(!connection)return;
@@ -153,28 +150,22 @@ async function publishFloorRotation(){
   if(floorSnapshot!==snap||floorSelectionAt!==selectedAt)void publishFloorRotation();
  }
 }
-function renderFloorRotation(ordered,readyByRow){
+function renderFloorRotation(ordered){
  const list=$('floorRotationOrder'),rows=ordered.slice(0,10),cards=[];
  while(list.children.length>rows.length)list.lastElementChild.remove();
  rows.forEach((row,index)=>{
   let item=list.children[index];
   if(!item){
    item=document.createElement('li');
-   item.innerHTML='<span class="floor-rank" aria-hidden="true">#'+(index+1)+'</span><strong></strong><small></small><span class="floor-compact-table" aria-hidden="true"></span>';
-   if(index===0){
-    item.querySelector('strong').id='floorNextName';
-    item.querySelector('small').id='floorNextDetail';
-   }
+   item.innerHTML='<span class="floor-rank">#'+(index+1)+'</span> <strong></strong> <span class="floor-section"></span>';
+   if(index===0)item.querySelector('strong').id='floorNextName';
    list.appendChild(item);
   }
   const name=C.staffName(row.server);
   item.querySelector('strong').textContent=name;
-  const table=readyByRow.get(row.id)?.[0];
-  item.querySelector('small').textContent=floorTableDetail(row,table);
   const section=row.section==='BAR'?'Bar':'S'+(row.section||'—');
-  const detail=section+' · '+(table?table.id:'None ready');
-  item.querySelector('.floor-compact-table').textContent=detail;
-  cards.push({name,detail});
+  item.querySelector('.floor-section').textContent='('+section+')';
+  cards.push({name,detail:section});
  });
  $('floorRotationEmpty').hidden=rows.length>0;
  floorSnapshot={day:state.day,shift:selectedShift,revision:state.revision||0,cards};
@@ -187,26 +178,13 @@ function renderBoard(){
  if(lastBoardRenderKey===renderKey){void publishFloorRotation();return false;}
  lastBoardRenderKey=renderKey;
  const ordered=C.boardRotationRows(b),next=ordered[0],active=b.rows.filter(r=>!r.cut).sort(sectionOrder);
- const readyByRow=new Map();
- for(const table of config.tables){
+ const available=next?config.tables.filter(table=>{
   const floorTable=state.tables[table.id];
-  if(floorTable?.status!=='ready'||floorTable.partyId||held.has(table.id))continue;
-  for(const owner of C.tableRows(b,config,table.id)){
-   if(!readyByRow.has(owner.id))readyByRow.set(owner.id,[]);
-   readyByRow.get(owner.id).push(table);
-  }
- }
- const available=readyByRow.get(next?.id)||[],firstTable=available[0];
- let backup,backupTable;
- for(const row of ordered.slice(1)){
-  const table=readyByRow.get(row.id)?.find(t=>t!==firstTable);
-  if(table){backup=row;backupTable=table;break;}
- }
- renderFloorRotation(ordered,readyByRow);
+  return floorTable?.status==='ready'&&!floorTable.partyId&&!held.has(table.id)&&
+    C.tableRows(b,config,table.id).some(owner=>owner.id===next.id);
+ }):[];
+ renderFloorRotation(ordered);
  $('nextName').textContent=C.staffName(next?.server)||'—';
- $('floorBackupName').textContent=C.staffName(backup?.server)||'—';
- $('floorBackupDetail').textContent=backup?floorTableDetail(backup,backupTable):'No other ready table';
- $('floorReadyBackup').hidden=!!firstTable||!backup;
  $('nextMeta').textContent=next?'BOX '+(C.rotationTurns(next)+1)+' · SECTION '+next.section+' · '+C.boardTableCount(next)+' TABLES · BEEPER '+(next.beeper||'—'):'Set a formation to begin';$('nextReady').textContent=next?'READY TABLES · '+available.length+' AVAILABLE · '+(available.map(t=>t.id).join(' · ')||'None'):'';$('seatNext').disabled=!next||!connection?.connected||connection.busy;$('seatNext').onclick=()=>openSeatWizard({rowId:next?.id||''});$('teamCount').textContent=active.length+' active';
  $('boardRows').innerHTML=active.length?active.map(r=>{const cells=r.entries.flatMap(e=>e.kind==='party'?[`<button class="turn party" data-party-table="${esc(e.primary)}" title="${esc(e.primary)} · ${e.people} guests"><b>${esc(e.primary)}</b><small>${e.people} guests</small></button>`,...Array.from({length:Math.ceil(e.people/4)-1},()=>`<button class="turn party continuation" data-party-table="${esc(e.primary)}" title="${esc(e.primary)} · ${e.people} guests · same party"><b>${esc(e.primary)}</b><small>same party</small></button>`)]:[`<button class="turn ${e.kind}" ${e.kind==='manual'?`data-unskip="${esc(e.id)}" data-row="${esc(r.id)}"`:''} title="${e.kind==='auto'?'BAR AUTO':'MANUAL'} SKIP"><b>SKIP</b></button>`]);const start=C.startingTurns(r);
  if(start)cells.unshift(...Array.from({length:start},()=>'<div class="turn before-arrival" title="Turn before this server joined">JOIN</div>'));
