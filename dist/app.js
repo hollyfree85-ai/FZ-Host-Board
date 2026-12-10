@@ -9,7 +9,7 @@ function notice(text,kind=''){$('notice').textContent=text;$('notice').className
 function openDialog(title,html){if($('modal').open)$('modal').close();$('modal').classList.toggle('reservations-dialog',title==='Reservations');$('modal').classList.toggle('table-history-dialog',title==='Table Log Book');$('modal').classList.toggle('party-dialog',title==='Party Recommendations');$('modalTitle').textContent=title;$('modalBody').innerHTML=html;$('modal').showModal();}
 function closeDialog(){$('modal').close();$('seatWizard').close();}
 function requireManager(){if(manager())return true;toast('Manager / Owner authorization is required. Choose your role at the top.');return false;}
-function pane(name){if(name==='waiting'&&!$('waiting'))name='board';closeTable();if(name==='messages')refreshMessageForm();if(name==='board')requestAnimationFrame(positionFrontiers);if(name==='floor')requestAnimationFrame(fitFloor);document.querySelectorAll('.pane').forEach(p=>p.classList.toggle('active',p.id===name));document.querySelectorAll('[data-pane]').forEach(b=>b.classList.toggle('active',b.dataset.pane===name));}
+function pane(name){if(name==='waiting'&&!$('waiting'))name='board';closeTable();if(name==='messages')refreshMessageForm();if(name==='board')requestAnimationFrame(positionFrontiers);if(name==='floor'){requestAnimationFrame(fitFloor);selectFloorRotation();}document.querySelectorAll('.pane').forEach(p=>p.classList.toggle('active',p.id===name));document.querySelectorAll('[data-pane]').forEach(b=>b.classList.toggle('active',b.dataset.pane===name));}
 function rowOptions(value='',all=false){return '<option value="">Choose server…</option>'+C.list(shiftBoard()?.rows).filter(r=>all||!r.cut).map(r=>`<option value="${esc(r.id)}" ${r.id===value?'selected':''}>${esc(C.staffName(r.server))} · ${esc(r.section)}${r.cut?' · CUT':''}</option>`).join('');}
 function secondaryChoices(checked=[],own=''){const groups=new Map();for(const t of config.tables.filter(t=>t.id!==own&&(state.tables[t.id].status==='ready'||checked.includes(t.id))).sort((a,b)=>a.id.localeCompare(b.id,undefined,{numeric:true}))){const category=/^Bar\b/i.test(t.id)?'BAR':t.id.match(/^[A-Za-z]+/)[0].toUpperCase();if(!groups.has(category))groups.set(category,[]);groups.get(category).push(t);}return '<div class="secondary-categories">'+[...groups].sort(([a],[b])=>a==='BAR'?1:b==='BAR'?-1:a.localeCompare(b)).map(([category,tables])=>`<fieldset class="secondary-category"><legend>${esc(category)}</legend><div class="secondary-grid">${tables.map(t=>`<label class="secondary-choice"><input type="checkbox" name="secondary" value="${esc(t.id)}" ${checked.includes(t.id)?'checked':''}>${esc(t.id)}</label>`).join('')}</div></fieldset>`).join('')+'</div>';}
 
@@ -119,8 +119,42 @@ function nextRow(){return C.nextBoardRow(shiftBoard());}
 function floorTableDetail(row,table){
  return 'Section '+(row.section||'—')+' · '+(table?'Table '+table.id+' · READY':'No ready table');
 }
+// A TV mirrors the selected Floor, including its exact ready-table choices.
+let floorSnapshot=null, floorSelectionAt=0, lastMirrorKey='', mirrorBusy=false;
+function selectFloorRotation(){
+ if(!connection)return;
+ floorSelectionAt=Math.max(connection.now(),floorSelectionAt+1);
+ publishFloorRotation();
+}
+async function publishFloorRotation(){
+ const snap=floorSnapshot;
+ if(mirrorBusy||!snap||snap.shift!==selectedShift||!connection?.connected||!communications?.reservations||
+    !$('roleGate').hidden||document.hidden||snap.day!==C.dayAt(connection.now()))return;
+ const selectedAt=floorSelectionAt, key=JSON.stringify([snap.day,snap.shift,snap.cards,selectedAt]);
+ if(key===lastMirrorKey)return;
+ mirrorBusy=true;
+ const updatedAt=connection.now();
+ try{
+  await connection.ref.child('floorRotation').transaction(current=>{
+   if(floorSnapshot!==snap||floorSelectionAt!==selectedAt||snap.shift!==selectedShift)return;
+   if(current?.day>snap.day)return;
+   if(current?.day===snap.day){
+    // Background renders from another tablet cannot switch the staff TV's shift.
+    if(current.shift!==snap.shift&&selectedAt<=(current.selectedAt||0))return;
+    if(current.shift===snap.shift&&(current.revision>snap.revision||
+      (current.revision===snap.revision&&current.updatedAt>updatedAt)))return;
+   }
+   return {...snap,updatedAt,selectedAt:Math.max(selectedAt,current?.day===snap.day?current.selectedAt||0:0)};
+  },undefined,false);
+  if(floorSnapshot===snap&&floorSelectionAt===selectedAt)lastMirrorKey=key;
+ }catch{ /* The next Floor render retries while connected. */ }
+ finally{
+  mirrorBusy=false;
+  if(floorSnapshot!==snap||floorSelectionAt!==selectedAt)void publishFloorRotation();
+ }
+}
 function renderFloorRotation(ordered,readyByRow){
- const list=$('floorRotationOrder'),rows=ordered.slice(0,10);
+ const list=$('floorRotationOrder'),rows=ordered.slice(0,10),cards=[];
  while(list.children.length>rows.length)list.lastElementChild.remove();
  rows.forEach((row,index)=>{
   let item=list.children[index];
@@ -133,19 +167,24 @@ function renderFloorRotation(ordered,readyByRow){
    }
    list.appendChild(item);
   }
-  item.querySelector('strong').textContent=C.staffName(row.server);
+  const name=C.staffName(row.server);
+  item.querySelector('strong').textContent=name;
   const table=readyByRow.get(row.id)?.[0];
   item.querySelector('small').textContent=floorTableDetail(row,table);
   const section=row.section==='BAR'?'Bar':'S'+(row.section||'—');
-  item.querySelector('.floor-compact-table').textContent=section+' · '+(table?table.id:'None ready');
+  const detail=section+' · '+(table?table.id:'None ready');
+  item.querySelector('.floor-compact-table').textContent=detail;
+  cards.push({name,detail});
  });
  $('floorRotationEmpty').hidden=rows.length>0;
+ floorSnapshot={day:state.day,shift:selectedShift,revision:state.revision||0,cards};
+ void publishFloorRotation();
 }
 function renderBoard(){
  const b=shiftBoard();if(!b)return false;
  const cutNow=connection.now(),held=PartyRecommendations.heldTables(communications?.reservations,state.day,cutNow);
  const renderKey=JSON.stringify([selectedShift,b,state.tables,config.sectionRules,config.tables.map(t=>t.id),[...held],Math.floor(cutNow/60000)]);
- if(lastBoardRenderKey===renderKey)return false;
+ if(lastBoardRenderKey===renderKey){void publishFloorRotation();return false;}
  lastBoardRenderKey=renderKey;
  const ordered=C.boardRotationRows(b),next=ordered[0],active=b.rows.filter(r=>!r.cut).sort(sectionOrder);
  const readyByRow=new Map();
@@ -264,7 +303,7 @@ const hiddenOperations=new Set();
 const operations=[['tableHistory','Table Log Book','Owner only · Today’s table activity.'],['beeperHistory','Beeper History','Beeper assignments only · last 7 days.'],['setup','Formation & Servers','Choose formation and assign your servers.'],['join','Breaking Section','Split tables to a new server at the end of rotation.'],['beeper','Beeper','Assign and verify beepers 1–20.'],['map','Edit Table Map','Change tables inside a formation section.'],['formation','Edit Formation','Edit formation structure and current server rows.'],['correct','Correct Wrong AM / PM','Move this shift and its Floor links together.'],['roster','Manage Server List','Add or delete names in the shared server list.'],['cut','Cut / Uncut Employee','Manage active rotation employees.'],['reservations','Reservations','Create and manage upcoming reservations.'],['chat','Manager Chat / VN / Call','Messages, voice notes and live calls.'],['shout','Team Shout Out','Send a large announcement to connected devices.'],['password','Edit Manager Password','Update the shared manager gate.'],['bar','Repair BAR · Auto SKIP','Convert matching manual skips to automatic skips.'],['undo','Undo Delete','Restore a deleted party and its secondary tables.'],['pending','Recheck Pending Operation','Resolve a save whose connection was interrupted.'],['clearAM','Clear Board + Shift AM','Clear AM Board, formation, parties, skips and Undo.'],['clearPM','Clear Board + Shift PM','Clear PM Board, formation, parties, skips and Undo.']];
 function operation(name){if(hiddenOperations.has(name))return;if(!state||!config)return toast('Wait until the database is ready.');$('seatWizard').close();if(name==='cut'&&!$('roleGate').hidden)return toast('Choose a device role to start.');if(['map','formation','correct','shout','password','bar','clearAM','clearPM','roster'].includes(name)&&!requireManager())return;
  if(name==='party')return partyDialog?.open();if(name==='tableHistory')return tableHistoryDialog();if(name==='beeperHistory')return beeperHistoryDialog();if(name==='roster')return rosterDialog();if(name==='setup')return setupDialog();if(name==='join')return joinDialog();if(name==='beeper')return beeperDialog();if(name==='cut')return cutDialog();if(name==='map')return mapDialog();if(name==='formation')return formationDialog();if(name==='reservations')return reservationDialog();if(name==='chat')return communications.openChat();
- if(name==='correct'){if(confirm('Correct '+selectedShift+' to '+(selectedShift==='AM'?'PM':'AM')+'?\n\nThe other shift must be empty. Party and secondary links move together.'))void send('CORRECT',{}, {message:'SHIFT CORRECTED'}).then(r=>{if(r){selectedShift=selectedShift==='AM'?'PM':'AM';$('shift').value=selectedShift;lastPanel='';render();}}).catch(()=>{});return;}
+ if(name==='correct'){if(confirm('Correct '+selectedShift+' to '+(selectedShift==='AM'?'PM':'AM')+'?\n\nThe other shift must be empty. Party and secondary links move together.'))void send('CORRECT',{}, {message:'SHIFT CORRECTED'}).then(r=>{if(r){selectedShift=selectedShift==='AM'?'PM':'AM';$('shift').value=selectedShift;lastPanel='';selectFloorRotation();render();}}).catch(()=>{});return;}
  if(name==='clearAM'||name==='clearPM'){const shift=name==='clearAM'?'AM':'PM';if(confirm('CLEAR BOARD + SHIFT '+shift+'?\n\nRemove '+shift+' formation, servers, Board entries, party tables, skips and Undo. The other shift stays unchanged. Reservations and server list remain.'))void send('CLEAR_SHIFT',{shift},{message:'BOARD + SHIFT '+shift+' CLEARED'}).catch(()=>{});return;}
  if(name==='undo'){const records=Object.values(state.undo).sort((a,b)=>b.at-a.at);const readyRecords=['AM','PM'].flatMap(sh=>C.list(state.shifts[sh]?.rows).flatMap(r=>r.entries.filter(e=>e.kind==='party'&&!state.parties[e.id]&&[e.primary,...C.list(e.secondary)].every(t=>state.tables[t]?.status==='ready')).map(e=>({sh,r,e})))).sort((a,b)=>b.e.at-a.e.at).slice(0,25);openDialog('Undo Delete / Wrong Ready','<h3>Deleted parties</h3>'+ (records.map(u=>`<button class="full" data-undo="${esc(u.id)}">RESTORE ${esc(C.members(u.party).join(' + '))} · ${u.party.people} guests · ${esc(u.shift)}</button>`).join('')||'<p class="helper">No deleted parties.</p>')+'<h3>Restore Wrong Ready · existing Board record</h3><p class="helper">Choose the original party. This restores Floor occupancy without adding another turn.</p>'+ (readyRecords.map(({sh,r,e})=>`<button class="full" data-restore-ready="${esc(e.id)}" data-row="${esc(r.id)}" data-shift="${sh}">RESTORE ${esc([e.primary,...C.list(e.secondary)].join(' + '))} · ${esc(C.staffName(r.server))} · ${e.people} guests · ${sh} · ${esc(new Date(e.at).toLocaleTimeString('en-US',{timeZone:'America/Chicago',hour:'numeric',minute:'2-digit'}))}</button>`).join('')||'<p class="helper">No released parties with all tables READY.</p>'));$('modalBody').querySelectorAll('[data-undo]').forEach(b=>b.onclick=()=>send('UNDO',{undoId:b.dataset.undo},{message:'PARTY + BOARD RESTORED'}).catch(()=>{}));$('modalBody').querySelectorAll('[data-restore-ready]').forEach(b=>b.onclick=()=>{if(confirm(b.textContent+'?\n\nRestore this original party to the Floor without adding a turn?'))void send('RESTORE_READY',{shift:b.dataset.shift,rowId:b.dataset.row,entryId:b.dataset.restoreReady},{message:'WRONG READY UNDONE · ORIGINAL PARTY RESTORED'}).catch(()=>{});});return;}
 
@@ -445,7 +484,7 @@ async function boot(){initClassic();
  }
  window.visualViewport?.addEventListener('resize',fitShoutComposer);
  for(const id of ['messageServer','messageTable'])$(id).onchange=()=>{$('messageStatus').textContent='';refreshMessageForm();};
- voiceCommands=new VoiceCommands({button:$('voiceToggle'),onError:()=>voiceCommands?.display('VOICE ERROR · RETRY'),onCommand:handleVoiceCommand});document.querySelectorAll('[data-pane]').forEach(b=>b.onclick=()=>pane(b.dataset.pane));if($('waitingForm'))$('waitingForm').onsubmit=async e=>{e.preventDefault();const name=$('waitingName').value,phone=$('waitingPhone').value,people=Number($('waitingGuests').value);try{const result=await send('WAIT_SAVE',{name,phone,people},{keepDialog:true,message:'GUEST SAVED TO WAITING LIST'});if(result&&$('waitingName').value===name&&$('waitingPhone').value===phone)$('waitingForm').reset();}catch(_){};};$('modalClose').onclick=closeDialog;$('shift').value=selectedShift;$('shift').onchange=()=>{selectedShift=$('shift').value;localStorage.setItem('fz_next_shift',selectedShift);seatDraft={};lastPanel='';render();};$('role').onchange=()=>changeRole($('role').value);const menuGroups=[['SHIFT & SECTIONS',['setup','join','beeper','map','formation','correct']],['STAFF',['roster','cut','beeperHistory']],['DATA & COMMUNICATION',['tableHistory','reservations','chat','shout','password','bar','undo','pending','clearAM','clearPM']]];$('operations').innerHTML=menuGroups.map(([title,ids])=>'<section class="menu-group"><div class="menu-group-title">'+title+'</div><div class="menu-grid">'+operations.filter(([id])=>ids.includes(id)&&!hiddenOperations.has(id)).map(([id,title,desc])=>`<button class="op-card ${id.startsWith('clear')?'danger':''}" data-op="${id}" ${id==='tableHistory'?'data-owner-only hidden':''}><strong>${title}</strong><small>${desc}</small></button>`).join('')+'</div></section>').join('');document.querySelectorAll('[data-op]').forEach(b=>b.onclick=()=>operation(b.dataset.op));
+ voiceCommands=new VoiceCommands({button:$('voiceToggle'),onError:()=>voiceCommands?.display('VOICE ERROR · RETRY'),onCommand:handleVoiceCommand});document.querySelectorAll('[data-pane]').forEach(b=>b.onclick=()=>pane(b.dataset.pane));if($('waitingForm'))$('waitingForm').onsubmit=async e=>{e.preventDefault();const name=$('waitingName').value,phone=$('waitingPhone').value,people=Number($('waitingGuests').value);try{const result=await send('WAIT_SAVE',{name,phone,people},{keepDialog:true,message:'GUEST SAVED TO WAITING LIST'});if(result&&$('waitingName').value===name&&$('waitingPhone').value===phone)$('waitingForm').reset();}catch(_){};};$('modalClose').onclick=closeDialog;$('shift').value=selectedShift;$('shift').onchange=()=>{selectedShift=$('shift').value;localStorage.setItem('fz_next_shift',selectedShift);seatDraft={};lastPanel='';selectFloorRotation();render();};$('role').onchange=()=>changeRole($('role').value);const menuGroups=[['SHIFT & SECTIONS',['setup','join','beeper','map','formation','correct']],['STAFF',['roster','cut','beeperHistory']],['DATA & COMMUNICATION',['tableHistory','reservations','chat','shout','password','bar','undo','pending','clearAM','clearPM']]];$('operations').innerHTML=menuGroups.map(([title,ids])=>'<section class="menu-group"><div class="menu-group-title">'+title+'</div><div class="menu-grid">'+operations.filter(([id])=>ids.includes(id)&&!hiddenOperations.has(id)).map(([id,title,desc])=>`<button class="op-card ${id.startsWith('clear')?'danger':''}" data-op="${id}" ${id==='tableHistory'?'data-owner-only hidden':''}><strong>${title}</strong><small>${desc}</small></button>`).join('')+'</div></section>').join('');document.querySelectorAll('[data-op]').forEach(b=>b.onclick=()=>operation(b.dataset.op));
  connection=new HostConnection(options);
  connection.onConfig=c=>{if(lastAuthHash&&lastAuthHash!==c.managerAuth?.hash){managerAuthorized=false;role='Front Host';$('role').value=role;}lastAuthHash=c.managerAuth?.hash||'';config=c;render();};connection.onState=s=>{state=s;render();const resumePane=sessionStorage.getItem('fz_update_pane');if(['board','floor','messages','settings','waiting'].includes(resumePane)){sessionStorage.removeItem('fz_update_pane');pane(resumePane);}drawBeeperHistory();drawTableHistory();cutAlerts?.check();tableAlerts?.check();};connection.onStatus=status=>{if($('messages').classList.contains('active'))refreshMessageForm();partyDialog?.refresh();if(status.connected&&!wasConnected)communications?.publishPresence();communications?.reservationAlertCheck();wasConnected=!!status.connected;$('connection').className='connection '+(status.connected&&status.ready?'live':'offline');$('connection').textContent=status.connected&&status.ready?'LIVE':'OFFLINE / CONNECTING';document.querySelectorAll('#waitingSave,#waitingRows button,#tablePanel button,#seatForm select,#seatForm input,#wizardNext,#wizardMarkReserved,#seatNext,[data-row-seat],[data-skip],[data-bar-toggle]').forEach(b=>b.disabled=status.busy||!status.connected||!status.ready||!!(b.dataset.rowSeat&&shiftBoard()?.rows.find(r=>r.id===b.dataset.rowSeat)?.cut));if(status.error)notice(status.error,'error');else if(status.busy)notice('SAVING · waiting for the database…','saving');else if(status.connected&&status.ready)notice('LIVE · ready for host operations.');else notice('Connection not ready. Saves are blocked until LIVE.','error');cutAlerts?.check();};floorAlerts=new FloorAlerts();cutAlerts=new CutAlerts({state:()=>state,now:()=>connection.now(),enabled:()=>$('roleGate').hidden,live:()=>!!state&&!!config&&connection.connected&&!connection.busy&&!connection.readPending(),sound:()=>floorAlerts.sound(),decide:values=>{if(!$('roleGate').hidden)return null;return send('SCHEDULED_CUT_DECISION',values,{keepDialog:true,message:values.cut?'EMPLOYEE CUT':'EMPLOYEE KEPT ACTIVE'});}});tableAlerts=new TableAlerts({enabled:()=>$('roleGate').hidden,state:()=>state,now:()=>connection.now(),sound:()=>floorAlerts.sound()});connection.start();
  let initializedScreen=false;

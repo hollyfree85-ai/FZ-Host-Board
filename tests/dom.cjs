@@ -649,3 +649,19 @@ test('Daily Motivation has its own tablet composer and survives other host messa
   assert.deepEqual(p.errors,[]);
  }finally{await pause(30);p.dom.window.close();}
 });
+
+test('staff TV mirrors the displayed Floor cards and selected shift, including zero cards',async()=>{
+ const p=await page();
+ try{
+  const d=p.w.document, mirror=()=>p.shared.data.app.floorRotation;
+  const readCards=()=>Array.from(d.querySelectorAll('#floorRotationOrder li'),li=>({name:li.querySelector('strong').textContent,detail:li.querySelector('.floor-compact-table').textContent}));
+  const check=async shift=>{await waitFor(()=>mirror()?.shift===shift&&JSON.stringify(mirror().cards||[])===JSON.stringify(readCards()),'matching Floor cards');};
+  d.querySelector('[data-entry-role="Front Host"]').click();
+  d.querySelector('[data-pane="floor"]').click();
+  await check('PM');assert(readCards().length>0);
+  const old=JSON.stringify(readCards());
+  await p.w.FZHostApp.send('SKIP',{rowId:'aj'});await check('PM');assert.notEqual(JSON.stringify(readCards()),old);
+  d.getElementById('shiftBadge').click();await check('AM');assert.equal(readCards().length,0);
+  assert.deepEqual(p.errors,[]);
+ }finally{await pause(30);p.dom.window.close();}
+});
