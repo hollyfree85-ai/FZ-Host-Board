@@ -272,7 +272,28 @@ function syncServerScreen(s,cmd){
  }
  const cuts=scheduledCuts(s,cmd.at).map(({row,at})=>({server:staffName(row.server),at}));
  // Firebase omits empty arrays. The version distinguishes an empty schedule from an older host.
- s.serverScreen={day:s.day,parties,cutSchedule:{version:1,items:cuts}};
+ // Keep the most recent selection even when its party is made Ready.
+ // Its absence from parties clears the TV card without reviving an older table.
+ const latest=new Map(list(s.tvMessagePins).map(card=>[card.server,card]));
+ function consider(card,preferTie=false){
+  const old=latest.get(card.server);
+  if(!old||card.at>old.at||(preferTie&&card.at===old.at))latest.set(card.server,card);
+ }
+ for(const board of Object.values(s.shifts))for(const row of board.rows){
+  for(const e of row.entries)if(e.kind==='party')consider({server:row.server,partyId:e.id,kind:'new',at:e.at});
+ }
+ for(const [partyId,p] of Object.entries(parties)){
+  consider({server:p.server,partyId,kind:'new',at:p.seatedAt},cmd.type==='SEAT'&&cmd.id===partyId);
+  if(p.focus)consider({server:p.server,partyId,kind:'focus',table:p.focus.table,at:p.focus.at});
+  for(const [table,at] of Object.entries(p.calls||{}))consider({server:p.server,partyId,kind:'help',table,at});
+ }
+ for(const msg of Object.values(s.serverMessages||{}))consider(msg);
+ if(cmd.type==='SERVER_CALL'||cmd.type==='SCREEN_FOCUS'){
+  consider({server:cmd.server,partyId:cmd.partyId,table:cmd.table,at:cmd.at,
+   kind:cmd.type==='SCREEN_FOCUS'?'focus':cmd.messageKind||'help'},true);
+ }
+ s.tvMessagePins=Array.from(latest.values());
+ s.serverScreen={day:s.day,parties,cardVersion:1,cutSchedule:{version:1,items:cuts}};
 }
 function reduce(raw,cmd,config,now=cmd.at){let s=normalize(raw,config);if(!cmd.id||!cmd.type||!Number.isFinite(cmd.at))fail('Invalid command.');if(s.receipts[cmd.id]||s.tableHistory?.[cmd.id])return s;if(now-cmd.at>120000&&cmd.type!=='DAILY_RESET')fail('This operation is too old. Reopen the table.','EXPIRED');
  const tableLog=s.tableHistory||{},tableBefore=tableHistoryBefore(s,cmd),tableRestore=cmd.type==='UNDO'?tableHistoryParty(s,s.undo[cmd.undoId]?.party):null;
