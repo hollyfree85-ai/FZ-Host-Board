@@ -294,6 +294,13 @@ function reduce(raw,cmd,config,now=cmd.at){let s=normalize(raw,config);if(!cmd.i
   s.specialShoutOut={text,at:cmd.at};
   break;
  }
+ case 'DAILY_MOTIVATION':{
+  const text=typeof cmd.text==='string'?cmd.text.trim():'';
+  if(!text||text.length>200)fail('Enter a motivation of up to 200 characters.');
+  if(s.dailyMotivation?.at>cmd.at)fail('A newer motivation is already on the board.','CONFLICT');
+  s.dailyMotivation={day:s.day,text,at:cmd.at};
+  break;
+ }
  case 'SCREEN_FOCUS':
  case 'SERVER_CALL':{
   if(cmd.type==='SERVER_CALL' && cmd.messageKind!=null && !['new','help'].includes(cmd.messageKind))fail('Choose New Table or Need Help.');

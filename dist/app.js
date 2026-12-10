@@ -189,37 +189,45 @@ function setChoices(select,items,empty){
  select.replaceChildren(...options);
  if(items.some(([value])=>value===previous))select.value=previous;
 }
-function refreshSpecialShout(){
- const text=$('specialShoutText').value.trim();
- $('sendSpecialShout').disabled=!text||!state||!connection?.connected||connection.busy;
+const messageComposers=[
+ {form:'specialShoutForm',field:'specialShoutText',button:'sendSpecialShout',status:'specialShoutStatus',type:'SPECIAL_SHOUT_OUT',confirmation:'Sent to the server board for 1 minute.'},
+ {form:'dailyMotivationForm',field:'dailyMotivationText',button:'saveDailyMotivation',status:'dailyMotivationStatus',type:'DAILY_MOTIVATION',confirmation:'Saved on the server board for today.'}
+];
+function refreshComposers(){
+ for(const item of messageComposers){
+  $(item.button).disabled=!$(item.field).value.trim()||!state||!connection?.connected||connection.busy;
+ }
+ const field=$('dailyMotivationText');
+ const saved=state?.dailyMotivation;
+ if(saved?.day===state?.day && saved?.text)field.placeholder=saved.text;
+ else field.placeholder=field.dataset.example;
 }
 function fitShoutComposer(){
- const form=$('specialShoutForm'),viewport=window.visualViewport;
- if(!viewport||!form.contains(document.activeElement))return;
- // Some Android keyboards shrink only the visual viewport, leaving the pane behind them.
+ const form=document.activeElement?.closest('.board-composer'),viewport=window.visualViewport;
+ if(!viewport||!form)return;
  const pane=$('messages'),visibleBottom=viewport.offsetTop+viewport.height;
  pane.style.maxHeight=Math.max(0,visibleBottom-pane.getBoundingClientRect().top)+'px';
- const rowBottom=$('sendSpecialShout').getBoundingClientRect().bottom;
+ const rowBottom=form.querySelector('button').getBoundingClientRect().bottom;
  const overflow=rowBottom+8-pane.getBoundingClientRect().bottom;
  if(overflow>0)pane.scrollTop+=overflow;
 }
-async function sendSpecialShout(event){
+async function saveComposer(event,item){
  event.preventDefault();
- const field=$('specialShoutText'),status=$('specialShoutStatus'),text=field.value.trim();
- if($('sendSpecialShout').disabled||!$('roleGate').hidden||!connection?.connected||connection.busy||!text)return;
- $('sendSpecialShout').disabled=true;
+ const field=$(item.field),status=$(item.status),text=field.value.trim();
+ if($(item.button).disabled||!$('roleGate').hidden||!connection?.connected||connection.busy||!text)return;
+ $(item.button).disabled=true;
  try{
-  const result=await send('SPECIAL_SHOUT_OUT',{text},{keepDialog:true,quiet:true});
+  const result=await send(item.type,{text},{keepDialog:true,quiet:true});
   if(result){
    if(field.value.trim()===text)field.value='';
-   status.textContent='Sent to the server board for 1 minute.';
+   status.textContent=item.confirmation;
   }
  }catch(error){status.textContent=error.message;}
- finally{refreshSpecialShout();}
+ finally{refreshComposers();}
 }
 function refreshMessageForm(){
  if(!state)return;
- refreshSpecialShout();
+ refreshComposers();
  const servers=$('messageServer'),tables=$('messageTable');
  const rows=C.list(shiftBoard()?.rows).filter(r=>r.server);
  setChoices(servers,rows.map(r=>[JSON.stringify([r.id,r.server]),C.staffName(r.server)+' · '+r.section]),'Choose server');
@@ -425,13 +433,17 @@ async function boot(){initClassic();
    document.documentElement.removeAttribute('data-guest-lists');
  }
  $('messageForm').onsubmit=sendServerMessage;
- $('specialShoutForm').onsubmit=sendSpecialShout;
- $('specialShoutForm').addEventListener('focusin',fitShoutComposer);
- $('specialShoutForm').addEventListener('focusout',event=>{
-  if(!$('specialShoutForm').contains(event.relatedTarget))$('messages').style.removeProperty('max-height');
- });
+ $('dailyMotivationText').dataset.example=$('dailyMotivationText').placeholder;
+ for(const item of messageComposers){
+  const form=$(item.form);
+  form.onsubmit=event=>saveComposer(event,item);
+  form.addEventListener('focusin',fitShoutComposer);
+  form.addEventListener('focusout',event=>{
+   if(!form.contains(event.relatedTarget))$('messages').style.removeProperty('max-height');
+  });
+  $(item.field).oninput=()=>{$(item.status).textContent='';refreshComposers();};
+ }
  window.visualViewport?.addEventListener('resize',fitShoutComposer);
- $('specialShoutText').oninput=()=>{$('specialShoutStatus').textContent='';refreshSpecialShout();};
  for(const id of ['messageServer','messageTable'])$(id).onchange=()=>{$('messageStatus').textContent='';refreshMessageForm();};
  voiceCommands=new VoiceCommands({button:$('voiceToggle'),onError:()=>voiceCommands?.display('VOICE ERROR · RETRY'),onCommand:handleVoiceCommand});document.querySelectorAll('[data-pane]').forEach(b=>b.onclick=()=>pane(b.dataset.pane));if($('waitingForm'))$('waitingForm').onsubmit=async e=>{e.preventDefault();const name=$('waitingName').value,phone=$('waitingPhone').value,people=Number($('waitingGuests').value);try{const result=await send('WAIT_SAVE',{name,phone,people},{keepDialog:true,message:'GUEST SAVED TO WAITING LIST'});if(result&&$('waitingName').value===name&&$('waitingPhone').value===phone)$('waitingForm').reset();}catch(_){};};$('modalClose').onclick=closeDialog;$('shift').value=selectedShift;$('shift').onchange=()=>{selectedShift=$('shift').value;localStorage.setItem('fz_next_shift',selectedShift);seatDraft={};lastPanel='';render();};$('role').onchange=()=>changeRole($('role').value);const menuGroups=[['SHIFT & SECTIONS',['setup','join','beeper','map','formation','correct']],['STAFF',['roster','cut','beeperHistory']],['DATA & COMMUNICATION',['tableHistory','reservations','chat','shout','password','bar','undo','pending','clearAM','clearPM']]];$('operations').innerHTML=menuGroups.map(([title,ids])=>'<section class="menu-group"><div class="menu-group-title">'+title+'</div><div class="menu-grid">'+operations.filter(([id])=>ids.includes(id)&&!hiddenOperations.has(id)).map(([id,title,desc])=>`<button class="op-card ${id.startsWith('clear')?'danger':''}" data-op="${id}" ${id==='tableHistory'?'data-owner-only hidden':''}><strong>${title}</strong><small>${desc}</small></button>`).join('')+'</div></section>').join('');document.querySelectorAll('[data-op]').forEach(b=>b.onclick=()=>operation(b.dataset.op));
  connection=new HostConnection(options);

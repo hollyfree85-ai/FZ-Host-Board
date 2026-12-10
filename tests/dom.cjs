@@ -622,3 +622,30 @@ test('Special Shout Out sends and replaces custom text without a server or table
   assert.equal(d.getElementById('messageServer').value,'');
  }finally{await pause(30);p.dom.window.close();}
 });
+
+test('Daily Motivation has its own tablet composer and survives other host messages',async()=>{
+ const p=await page();try{
+  const d=p.w.document;
+  d.querySelector('[data-entry-role="Front Host"]').click();
+  d.querySelector('[data-pane="messages"]').click();
+  const form=d.getElementById('dailyMotivationForm'),field=d.getElementById('dailyMotivationText');
+  const button=d.getElementById('saveDailyMotivation');
+  assert.equal(form.previousElementSibling.id,'specialShoutForm');
+  assert.equal(button.disabled,true);
+  field.value='  Look out for each other.  ';
+  field.dispatchEvent(new p.w.Event('input'));
+  button.click();
+  const live=()=>p.shared.data.app.live;
+  await waitFor(()=>live().dailyMotivation?.text==='Look out for each other.' && field.value==='','motivation saved');
+  assert.equal(live().dailyMotivation.day,live().day);
+  assert.equal(live().dailyMotivation.at,NOW);
+  assert.equal(live().specialShoutOut,undefined);
+  d.getElementById('specialShoutText').value='We are out of mussels.';
+  d.getElementById('specialShoutText').dispatchEvent(new p.w.Event('input'));
+  d.getElementById('sendSpecialShout').click();
+  await waitFor(()=>live().specialShoutOut?.text==='We are out of mussels.','announcement saved');
+  assert.equal(live().dailyMotivation.text,'Look out for each other.');
+  assert.equal(field.placeholder,'Look out for each other.');
+  assert.deepEqual(p.errors,[]);
+ }finally{await pause(30);p.dom.window.close();}
+});
