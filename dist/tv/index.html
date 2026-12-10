@@ -37,6 +37,13 @@
     (function () {
       var storageKey = 'FZ-Host-Board/tv/access';
       var fragment = window.location.hash;
+      // Following a staff link in this tab can change only the fragment.
+      window.addEventListener('hashchange', function () {
+        if (window.location.hash !== fragment) window.location.reload();
+      });
+      window.addEventListener('storage', function (event) {
+        if (!fragment && event.key === storageKey && event.newValue) window.location.reload();
+      });
       try {
         var saved = localStorage.getItem(storageKey);
         if (!fragment && saved) {
@@ -45,9 +52,9 @@
         }
         if (!fragment) return;
         var key = fragment.slice(1);
-        var status = document.getElementById('status');
         var observer = new MutationObserver(function () {
-          var state = status.getAttribute('data-state');
+          var status = document.getElementById('status');
+          var state = status && status.getAttribute('data-state');
           if (state !== 'live' && state !== 'locked') return;
           try {
             if (state === 'live') localStorage.setItem(storageKey, key);
@@ -57,7 +64,8 @@
           }
           observer.disconnect();
         });
-        observer.observe(status, {attributes: true, attributeFilter: ['data-state']});
+        // The display replaces the status element when it mounts.
+        observer.observe(document.body, {subtree: true, attributes: true, attributeFilter: ['data-state']});
       } catch (error) {
         // Storage and history may be unavailable in a private TV browser.
       }
