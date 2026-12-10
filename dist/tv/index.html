@@ -33,5 +33,35 @@
       <p id="empty">Loading tables…</p>
     </section>
   </main>
+  <script>
+    (function () {
+      var storageKey = 'FZ-Host-Board/tv/access';
+      var fragment = window.location.hash;
+      try {
+        var saved = localStorage.getItem(storageKey);
+        if (!fragment && saved) {
+          fragment = '#' + saved;
+          history.replaceState(history.state, '', fragment);
+        }
+        if (!fragment) return;
+        var key = fragment.slice(1);
+        var status = document.getElementById('status');
+        var observer = new MutationObserver(function () {
+          var state = status.getAttribute('data-state');
+          if (state !== 'live' && state !== 'locked') return;
+          try {
+            if (state === 'live') localStorage.setItem(storageKey, key);
+            else if (localStorage.getItem(storageKey) === key) localStorage.removeItem(storageKey);
+          } catch (error) {
+            // Full staff links also work when the browser disables storage.
+          }
+          observer.disconnect();
+        });
+        observer.observe(status, {attributes: true, attributeFilter: ['data-state']});
+      } catch (error) {
+        // Storage and history may be unavailable in a private TV browser.
+      }
+    })();
+  </script>
 </body>
 </html>
