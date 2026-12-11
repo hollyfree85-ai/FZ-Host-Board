@@ -43,11 +43,11 @@ Choose Manager or Owner and create a new manager password once. The previous app
 
 ## Included operations
 
-Formation & Servers; Breaking Section; Beeper; Edit Table Map; Edit Formation; Correct Wrong AM/PM; Cut/Uncut Employee; Reservations; Manager Chat, voice notes and calls; Team Shout Out; Edit Manager Password; Repair BAR Manual/Auto Skip; Clear All Board + Floor; Undo Delete.
+Formation & Servers; Breaking Section; Edit Table Map; Edit Formation; Correct Wrong AM/PM; Cut/Uncut Employee; Reservations; Manager Chat, voice notes and calls; Team Shout Out; Edit Manager Password; Repair BAR Manual/Auto Skip; Clear All Board + Floor; Undo Delete.
 
 Floor supports Ready, Clean, Move/Change, Edit People, Delete Party/Remove Board and Edit Secondary. Deleting from any member table removes the entire linked party from the Board and makes all its tables READY in one database transaction. Undo restores the same party if its tables are still available and preserves newer entries.
 
-No analytics or long-term party/Beeper history is collected. Bounded Undo and operation receipts are current-day operational data. Table maps, roster, formation templates, reservations and communications are separate from the daily live state.
+No analytics or long-term party history is collected. Bounded Undo and operation receipts are current-day operational data. Table maps, roster, formation templates, reservations and communications are separate from the daily live state.
 
 ## Realtime and daily reset
 
@@ -73,7 +73,7 @@ Front Host can remove an incorrect seated party without manager sign-in and rest
 
 ## Floor assignment and reminder update (1.2.0)
 
-Floor labels show table plus assigned section, with section numbers, server names and yellow beeper badges. Board MIN/MAX guides track active rotation slots, including skips and large-party continuation cells. New roster names can be added in Formation without losing the current selections, or through More → Add New Server.
+Floor labels show table plus assigned section, with section numbers and server names. Board MIN/MAX guides track active rotation slots, including skips and large-party continuation cells. New roster names can be added in Formation without losing the current selections, or through More → Add New Server.
 
 Reservations show upcoming dates by default. In-app reminders check every 30 seconds during the two-hour pre-arrival window, using America/Chicago time and one alert per device/reservation schedule. System notifications require the user to enable permission and keep the app running; this version does not implement background Web Push. Reminder content is not written into the hot Board object.
 
@@ -83,7 +83,7 @@ Floor uses the available viewport without fixed minimum map dimensions or scroll
 
 
 ## v1.2.8 — Formation changes
-Edit Table Map moves table membership between sections. Edit Formation changes formation and sections while preserving each server row, rotation, skips, beeper, active parties, secondary links and Undo. Unassigned servers remain CUT with retained entries. All 61 tests pass.
+Edit Table Map moves table membership between sections. Edit Formation changes formation and sections while preserving each server row, rotation, skips, active parties, secondary links and Undo. Unassigned servers remain CUT with retained entries. All 61 tests pass.
 
 ### 1.2.15
 Floor identity cards adapt to available space beside their own sections, including five and nine servers, instead of collecting below the map.
@@ -133,7 +133,7 @@ The former 5/4 SERVER template is now displayed as **5 SERVER**. Its existing st
 
 **4 SERVER** has sections 2, 3, 4 and 5 with the same table membership as the five-server template. C1–C4 and D1–D3 are outside this formation. BAR contains H1–H4, M1, M2 and Bar 1–12; the five-guest BAR limit still applies. There are 49 distinct tables/seats in this template.
 
-The live configuration receives only the new template and its display labels. Existing shift selection, employees, beepers, rotation, seated parties, reservations and history are preserved. Select the desired formation through the existing Formation controls.
+The live configuration receives only the new template and its display labels. Existing shift selection, employees, rotation, seated parties, reservations and history are preserved. Select the desired formation through the existing Formation controls.
 
 ## v1.2.78 — Keep the physical Floor map on phones
 

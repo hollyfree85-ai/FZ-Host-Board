@@ -1,8 +1,24 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),{batches}=require('../dist/table-alerts.js');
 const base=1000000;
 function state(){return {parties:{one:{id:'one',at:base,primary:'A1',secondary:[],shift:'PM',rowId:'a'},two:{id:'two',at:base+60000,primary:'L6',secondary:['F6'],shift:'PM',rowId:'b'}},shifts:{PM:{rows:[{id:'a',server:'Angela',beeper:4},{id:'b',server:'AJ'}]}}};}
-test('Immediate beep names the assigned server; nearby tables share a three-minute service check',()=>{const s=state();let b=batches(s,base);assert.equal(b[0].kind,'beep');assert.equal(b[0].rows[0].server,'Angela');assert.equal(b[0].rows[0].beeper,4);assert.equal(batches(s,base+60000)[1].rows[0].beeper,'not assigned');const seen={'beep:one':base,'beep:two':base};assert.equal(batches(s,base+239999,seen).length,0);b=batches(s,base+240000,seen);assert.equal(b[0].kind,'check');assert.equal(b[0].rows.length,2);assert.equal(b[0].rows[1].table,'L6 + F6');});
-test('Acknowledgements deduplicate and Ready/deleted parties cannot produce alerts',()=>{const s=state();delete s.parties.one;assert.equal(batches(s,base+120000)[0].rows.length,1);assert.equal(batches(s,base+120000,{'beep:two':base}).length,0);s.parties={};assert.deepEqual(batches(s,base+300000),[]);});
+test('Only the grouped three-minute service check remains',()=>{
+ const s=state();
+ for(const offset of [0,60000,239999]) assert.deepEqual(batches(s,base+offset),[]);
+ const [check]=batches(s,base+240000);
+ assert.equal(check.kind,'check');
+ assert.equal(check.rows.length,2);
+ assert.equal(check.rows[0].server,'Angela');
+ assert.equal(check.rows[0].beeper,undefined);
+ assert.equal(check.rows[1].table,'L6 + F6');
+});
+test('Acknowledgements and Ready prevent duplicate service checks',()=>{
+ const s=state();
+ delete s.parties.one;
+ assert.equal(batches(s,base+240000)[0].rows.length,1);
+ assert.deepEqual(batches(s,base+240000,{'check:two':base+240000}),[]);
+ s.parties={};
+ assert.deepEqual(batches(s,base+300000),[]);
+});
 test('Old parties do not flood a device after reopening',()=>assert.deepEqual(batches(state(),base+3600000),[]));
 
 test('Dismissing a table reminder preserves the shared Floor confirmation', () => {
@@ -20,8 +36,10 @@ test('Dismissing a table reminder preserves the shared Floor confirmation', () =
     window.HTMLDialogElement.prototype.close = function () { this.open = false; };
     window.HostCore = require('../dist/core.js');
     window.eval(fs.readFileSync(require.resolve('../dist/table-alerts.js'), 'utf8'));
-    let now = base;
-    const alerts = new window.TableAlerts({ state, now: () => now });
+    let now = base + 240000;
+    const current = state();
+    delete current.parties.two;
+    const alerts = new window.TableAlerts({ state: () => current, now: () => now });
     const confirmation = document.getElementById('toast');
     for (const dismiss of ['acknowledge', 'cancel']) {
       alerts.check();
@@ -33,6 +51,7 @@ test('Dismissing a table reminder preserves the shared Floor confirmation', () =
       assert.equal(document.querySelector('#tableServiceAlert'), null);
       assert.equal(confirmation.parentElement, document.body);
       assert.equal(document.getElementById('toast'), confirmation);
+      current.parties = {two: state().parties.two};
       now += 60000;
     }
   } finally {

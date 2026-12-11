@@ -81,7 +81,7 @@ function recommend({state,config,shift='PM',people,records={},now=Date.now(),all
   if(crossSection){if(!canCrossSections(people))continue;result.crossSectionCount++;if(!allowCrossSection)continue;}
   const row=uniqueRows[0],load=loads.get(row.id),returnTurn=deferred.get(row.id),max=Math.min(option.max,C.partyLimit(board,config,ids,row));if(people>max)continue;
   const turns=C.rotationTurns(row);
-  result.candidates.push({tables:[...ids],booth:ids.length===1&&booths.includes(ids[0]),seatingType:ids.length>1?'COMBINED TABLES':booths.includes(ids[0])?'BOOTH':/^bar\s*\d+$/i.test(ids[0])?'BAR STOOL':'TABLE',min:Math.min(option.min,max),max,section:uniqueSections.join(' / '),crossSection,rowId:row.id,server:row.server,beeper:row.beeper||'—',turns,rotationTurns:turns,rotation:rotationIndex.get(row.id)+1,area:areaRank(ids),returnPriority:!!returnTurn?.eligible,returnAt:returnTurn?.at||0,returnReason:returnTurn?.reason||'',...load,afterGuests:load.activeGuests+people,servers:uniqueRows.map(r=>({name:r.server,section:r.section,beeper:r.beeper||'—',...loads.get(r.id)}))});
+  result.candidates.push({tables:[...ids],booth:ids.length===1&&booths.includes(ids[0]),seatingType:ids.length>1?'COMBINED TABLES':booths.includes(ids[0])?'BOOTH':/^bar\s*\d+$/i.test(ids[0])?'BAR STOOL':'TABLE',min:Math.min(option.min,max),max,section:uniqueSections.join(' / '),crossSection,rowId:row.id,server:row.server,turns,rotationTurns:turns,rotation:rotationIndex.get(row.id)+1,area:areaRank(ids),returnPriority:!!returnTurn?.eligible,returnAt:returnTurn?.at||0,returnReason:returnTurn?.reason||'',...load,afterGuests:load.activeGuests+people,servers:uniqueRows.map(r=>({name:r.server,section:r.section,...loads.get(r.id)}))});
   }
  }
  // 1–4 guests follow the exact Board queue. Parties of 5+ keep the nearest
@@ -109,7 +109,7 @@ function search(args){
   if(C.slots(row)+Math.ceil(people/4)+auto>60||turn&&!turn.eligible)return [];
   const load=workload(state,shift,row,now);
   const turns=C.rotationTurns(row);
-  return [{rowId:row.id,server:row.server,beeper:row.beeper||'—',serverSection:row.section,turns,rotationTurns:turns,rotation:i+1,returnPriority:!!turn?.eligible,returnAt:turn?.at||0,...load,afterGuests:load.activeGuests+people}];
+  return [{rowId:row.id,server:row.server,serverSection:row.section,turns,rotationTurns:turns,rotation:i+1,returnPriority:!!turn?.eligible,returnAt:turn?.at||0,...load,afterGuests:load.activeGuests+people}];
  }).sort((a,b)=>Number(b.returnPriority)-Number(a.returnPriority)||(a.returnPriority&&b.returnPriority?a.returnAt-b.returnAt:0)||a.rotationTurns-b.rotationTurns||(people<5?a.rotation-b.rotation:a.recentGuests-b.recentGuests||a.activeGuests-b.activeGuests||a.rotation-b.rotation));
  const plans=[board.formation,...Object.keys(config.formations).filter(key=>key!==board.formation).sort()],options=C.list(config.tables).flatMap(t=>{const cap=capacityFor(t.id);return cap?[{tables:[t.id],...cap}]:[];}).concat(people<5?[]:groups),candidates=[];
  for(const option of options){
@@ -129,7 +129,7 @@ function search(args){
    const max=Math.min(option.max,sections.some(C.isBarSection)?5:120,C.partyLimit(board,config,ids,null,planFormation));if(people>max)continue;
    const choices=serverChoices.filter(choice=>people<=C.partyLimit(board,config,ids,activeMap.get(choice.rowId),planFormation));
    const inactiveTables=ids.filter(inactive).map(id=>{const row=C.list(board.rows).find(r=>r.id===board.assignments?.[id]);return {table:id,reason:!currentTables.has(id)?'OTHER FORMATION':row?.cut?'CUT SECTION':'UNASSIGNED SECTION'};});
-   candidates.push({tables:[...ids],min:Math.min(option.min,max),max,booth:ids.length===1&&booths.includes(ids[0]),seatingType:ids.length>1?'COMBINED TABLES':booths.includes(ids[0])?'BOOTH':/^bar\s*\d+$/i.test(ids[0])?'BAR STOOL':'TABLE',inactive:true,inactiveTables,planFormation,formationLabel:config.formationNames?.[planFormation]||planFormation,section:[...new Set(sections)].join(' / '),crossSection,area:areaRank(ids),serverChoices:choices,server:'Choose an active server',rowId:'',beeper:'—',servers:[]});
+   candidates.push({tables:[...ids],min:Math.min(option.min,max),max,booth:ids.length===1&&booths.includes(ids[0]),seatingType:ids.length>1?'COMBINED TABLES':booths.includes(ids[0])?'BOOTH':/^bar\s*\d+$/i.test(ids[0])?'BAR STOOL':'TABLE',inactive:true,inactiveTables,planFormation,formationLabel:config.formationNames?.[planFormation]||planFormation,section:[...new Set(sections)].join(' / '),crossSection,area:areaRank(ids),serverChoices:choices,server:'Choose an active server',rowId:'',servers:[]});
    break; // One physical group, not a duplicate card for each saved formation.
   }
  }
