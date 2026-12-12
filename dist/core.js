@@ -303,6 +303,20 @@ function reduce(raw,cmd,config,now=cmd.at){let s=normalize(raw,config);if(!cmd.i
  case 'WAIT_STATUS':{const r=s.waiting?.[cmd.waitId];if(!r)fail('This guest was already removed.','CONFLICT');if(typeof cmd.done!=='boolean')fail('Choose Done or Undone.');r.done=cmd.done;break;}
  case 'WAIT_REMOVE':{s.waiting=s.waiting||{};if(!s.waiting[cmd.waitId])fail('This guest was already removed.','CONFLICT');delete s.waiting[cmd.waitId];break;}
  case 'SCREEN_INIT':break;
+ case 'SHOUT_SLOT':{
+  if(!Number.isInteger(cmd.slot)||cmd.slot<1||cmd.slot>5)fail('Invalid message slot.');
+  const slots=s.shoutSlots||={},key='s'+cmd.slot,active=slots[key];
+  if(cmd.token){
+   if(active?.id!==cmd.token)fail('This message changed.','CONFLICT');
+   delete slots[key];
+  }else{
+   if(active?.until>now)fail('This slot is already active.','CONFLICT');
+   const text=String(cmd.text||'').trim(),minutes=cmd.minutes,until=cmd.at+minutes*60000;
+   if(!text||text.length>200||!Number.isSafeInteger(minutes)||minutes<1||!Number.isSafeInteger(until)||until<=now||![1,60].includes(cmd.unit))fail('Enter a message and a valid duration.');
+   slots[key]={id:cmd.id,text,minutes,unit:cmd.unit,until};
+  }
+  break;
+ }
  case 'SPECIAL_SHOUT_OUT':{
   const text=typeof cmd.text==='string'?cmd.text.trim():'';
   if(!text||text.length>200)fail('Enter a message of up to 200 characters.');

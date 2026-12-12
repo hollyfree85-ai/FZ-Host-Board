@@ -150,7 +150,7 @@ async function publishFloorRotation(){
   if(floorSnapshot!==snap||floorSelectionAt!==selectedAt)void publishFloorRotation();
  }
 }
-function renderFloorRotation(ordered){
+function renderFloorRotation(ordered,held){
  const list=$('floorRotationOrder'),rows=ordered.slice(0,10),cards=[];
  while(list.children.length>rows.length)list.lastElementChild.remove();
  rows.forEach((row,index)=>{
@@ -165,7 +165,13 @@ function renderFloorRotation(ordered){
   item.querySelector('strong').textContent=name;
   const section=row.section==='BAR'?'Bar':'S'+(row.section||'—');
   item.querySelector('.floor-section').textContent='('+section+')';
-  cards.push({name,detail:section});
+  const board=shiftBoard();
+  const ready=config.tables.some(table=>{
+   const floor=state.tables[table.id];
+   return floor?.status==='ready'&&!floor.partyId&&!held.has(table.id)&&
+    C.tableRows(board,config,table.id).some(owner=>owner.id===row.id);
+  });
+  cards.push({name,detail:section,tableCount:C.boardTableCount(row),ready});
  });
  $('floorRotationEmpty').hidden=rows.length>0;
  floorSnapshot={day:state.day,shift:selectedShift,revision:state.revision||0,cards};
@@ -183,7 +189,7 @@ function renderBoard(){
   return floorTable?.status==='ready'&&!floorTable.partyId&&!held.has(table.id)&&
     C.tableRows(b,config,table.id).some(owner=>owner.id===next.id);
  }):[];
- renderFloorRotation(ordered);
+ renderFloorRotation(ordered,held);
  $('nextName').textContent=C.staffName(next?.server)||'—';
  $('nextMeta').textContent=next?'BOX '+(C.rotationTurns(next)+1)+' · SECTION '+next.section+' · '+C.boardTableCount(next)+' TABLES':'Set a formation to begin';$('nextReady').textContent=next?'READY TABLES · '+available.length+' AVAILABLE · '+(available.map(t=>t.id).join(' · ')||'None'):'';$('seatNext').disabled=!next||!connection?.connected||connection.busy;$('seatNext').onclick=()=>openSeatWizard({rowId:next?.id||''});$('teamCount').textContent=active.length+' active';
  $('boardRows').innerHTML=active.length?active.map(r=>{const cells=r.entries.flatMap(e=>e.kind==='party'?[`<button class="turn party" data-party-table="${esc(e.primary)}" title="${esc(e.primary)} · ${e.people} guests"><b>${esc(e.primary)}</b><small>${e.people} guests</small></button>`,...Array.from({length:Math.ceil(e.people/4)-1},()=>`<button class="turn party continuation" data-party-table="${esc(e.primary)}" title="${esc(e.primary)} · ${e.people} guests · same party"><b>${esc(e.primary)}</b><small>same party</small></button>`)]:[`<button class="turn ${e.kind}" ${e.kind==='manual'?`data-unskip="${esc(e.id)}" data-row="${esc(r.id)}"`:''} title="${e.kind==='auto'?'BAR AUTO':'MANUAL'} SKIP"><b>SKIP</b></button>`]);const start=C.startingTurns(r);
@@ -207,10 +213,48 @@ function setChoices(select,items,empty){
  if(items.some(([value])=>value===previous))select.value=previous;
 }
 const messageComposers=[
- {form:'specialShoutForm',field:'specialShoutText',button:'sendSpecialShout',status:'specialShoutStatus',type:'SPECIAL_SHOUT_OUT',confirmation:'Sent to the server board for 1 minute.'},
  {form:'dailyMotivationForm',field:'dailyMotivationText',button:'saveDailyMotivation',status:'dailyMotivationStatus',type:'DAILY_MOTIVATION',confirmation:'Saved on the server board for today.'}
 ];
+function setupShoutSlots(){
+ for(let slot=1;slot<=5;slot++){
+  const form=document.createElement('form');
+  form.className='shout-slot';
+  form.innerHTML='<input name="message" maxlength="200" placeholder="Enter a message…" required><input name="duration" type="number" value="15" min="1" step="1" required><select name="unit"><option value="1">Minutes</option><option value="60">Hours</option></select><button>Start</button>';
+  const [message,duration,unit,button]=form.elements;
+  message.setAttribute('aria-label','Message '+slot);
+  duration.setAttribute('aria-label','Duration for message '+slot);
+  unit.setAttribute('aria-label','Duration unit for message '+slot);
+  if(slot===1){message.id='specialShoutText';button.id='sendSpecialShout';}
+  for(const field of [message,duration,unit])field.oninput=refreshShoutSlots;
+  form.onsubmit=async event=>{
+   event.preventDefault();
+   if(button.disabled||!$('roleGate').hidden)return;
+   const token=form.dataset.token;
+   const result=await send('SHOUT_SLOT',{slot,token,text:message.value.trim(),minutes:Number(duration.value)*Number(unit.value),unit:Number(unit.value)},{keepDialog:true,quiet:true});
+   if(result)$('specialShoutStatus').textContent=token?'Message stopped.':'Message started in Live Operations.';
+   refreshShoutSlots();
+  };
+  $('shoutSlots').append(form);
+ }
+}
+function refreshShoutSlots(){
+ Array.from($('shoutSlots').children).forEach((form,index)=>{
+  const [message,duration,unit,button]=form.elements;
+  const saved=state?.shoutSlots?.['s'+(index+1)];
+  const active=saved && saved.until>connection.now();
+  const token=active?saved.id:'';
+  if(form.dataset.token!==token){
+   if(active){message.value=saved.text;unit.value=String(saved.unit);duration.value=String(saved.minutes/saved.unit);}
+   else if(form.dataset.token)message.value='';
+   form.dataset.token=token;
+  }
+  message.disabled=duration.disabled=unit.disabled=!!active;
+  button.textContent=active?'Stop':'Start';
+  button.disabled=!state||!connection?.connected||connection.busy||(!active&&(!message.value.trim()||!duration.validity.valid));
+ });
+}
 function refreshComposers(){
+ refreshShoutSlots();
  for(const item of messageComposers){
   $(item.button).disabled=!$(item.field).value.trim()||!state||!connection?.connected||connection.busy;
  }
@@ -445,6 +489,8 @@ async function boot(){initClassic();
  }else{
    document.documentElement.removeAttribute('data-guest-lists');
  }
+ setupShoutSlots();
+ setInterval(refreshShoutSlots,1000);
  $('messageForm').onsubmit=sendServerMessage;
  $('dailyMotivationText').dataset.example=$('dailyMotivationText').placeholder;
  for(const item of messageComposers){

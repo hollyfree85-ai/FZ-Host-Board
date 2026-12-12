@@ -607,10 +607,10 @@ test('Special Shout Out sends and replaces custom text without a server or table
    field.dispatchEvent(new p.w.Event('input'));
    assert.equal(button.disabled,false);
    button.click();
-   await waitFor(()=>p.shared.data.app.live.specialShoutOut?.text===text && field.value==='','custom shout-out');
-   assert.equal(p.shared.data.app.live.specialShoutOut.at,NOW);
-   assert.equal(button.disabled,true);
-   assert.match(d.getElementById('specialShoutStatus').textContent,/Sent to the server board/);
+   await waitFor(()=>p.shared.data.app.live.shoutSlots?.s1?.text===text && button.textContent==='Stop','active slot');
+   assert.equal(p.shared.data.app.live.shoutSlots.s1.until,NOW+15*60000);
+   button.click();
+   await waitFor(()=>!p.shared.data.app.live.shoutSlots?.s1 && button.textContent==='Start','slot stopped');
   }
   assert.equal(JSON.stringify(p.shared.data.app.live.shifts),before);
   assert.equal(d.getElementById('messageServer').value,'');
@@ -637,7 +637,7 @@ test('Daily Motivation has its own tablet composer and survives other host messa
   d.getElementById('specialShoutText').value='We are out of mussels.';
   d.getElementById('specialShoutText').dispatchEvent(new p.w.Event('input'));
   d.getElementById('sendSpecialShout').click();
-  await waitFor(()=>live().specialShoutOut?.text==='We are out of mussels.','announcement saved');
+  await waitFor(()=>live().shoutSlots?.s1?.text==='We are out of mussels.','announcement saved');
   assert.equal(live().dailyMotivation.text,'Look out for each other.');
   assert.equal(field.placeholder,'Look out for each other.');
   assert.deepEqual(p.errors,[]);
@@ -649,10 +649,11 @@ test('staff TV mirrors the displayed Floor cards and selected shift, including z
  try{
   const d=p.w.document, mirror=()=>p.shared.data.app.floorRotation;
   const readCards=()=>Array.from(d.querySelectorAll('#floorRotationOrder li'),li=>({name:li.querySelector('strong').textContent,detail:li.querySelector('.floor-section').textContent.slice(1,-1)}));
-  const check=async shift=>{await waitFor(()=>mirror()?.shift===shift&&JSON.stringify(mirror().cards||[])===JSON.stringify(readCards()),'matching Floor cards');};
+  const check=async shift=>{await waitFor(()=>mirror()?.shift===shift&&JSON.stringify((mirror().cards||[]).map(({name,detail})=>({name,detail})))===JSON.stringify(readCards()),'matching Floor cards');};
   d.querySelector('[data-entry-role="Front Host"]').click();
   d.querySelector('[data-pane="floor"]').click();
   await check('PM');assert(readCards().length>0);
+  assert(mirror().cards.every(card=>typeof card.ready==='boolean'&&Number.isInteger(card.tableCount)));
   const old=JSON.stringify(readCards());
   await p.w.FZHostApp.send('SKIP',{rowId:'aj'});await check('PM');assert.notEqual(JSON.stringify(readCards()),old);
   d.getElementById('shiftBadge').click();await check('AM');assert.equal(readCards().length,0);
