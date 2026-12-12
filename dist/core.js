@@ -242,6 +242,8 @@ function syncServerScreen(s,cmd){
  for(const p of Object.values(s.parties)){
   const server=rowOf(s,p.shift,p.rowId).server, tables=members(p);
   const entry={server,tables,seatedAt:p.at},old=previous[p.id];
+  if(cmd.type==='MOVE' && cmd.partyId===p.id && old && old.tables?.[0]!==p.primary)entry.movedAt=cmd.at;
+  else if(old?.movedAt && old.tables?.[0]===p.primary)entry.movedAt=old.movedAt;
   if(old?.server===server){
    if(old.focus && tables.includes(old.focus.table))entry.focus=old.focus;
    for(const [table,at] of Object.entries(old.calls||{})){
