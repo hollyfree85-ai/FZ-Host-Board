@@ -231,7 +231,7 @@ function setupShoutSlots(){
    if(button.disabled||!$('roleGate').hidden)return;
    const token=form.dataset.token;
    const result=await send('SHOUT_SLOT',{slot,token,text:message.value.trim(),minutes:Number(duration.value)*Number(unit.value),unit:Number(unit.value)},{keepDialog:true,quiet:true});
-   if(result)$('specialShoutStatus').textContent=token?'Message stopped.':'Message started in Live Operations.';
+   if(result)$('specialShoutStatus').textContent=token?'Message stopped.':'Message started in Live Messages.';
    refreshShoutSlots();
   };
   $('shoutSlots').append(form);
@@ -262,15 +262,6 @@ function refreshComposers(){
  const saved=state?.dailyMotivation;
  if(saved?.day===state?.day && saved?.text)field.placeholder=saved.text;
  else field.placeholder=field.dataset.example;
-}
-function fitShoutComposer(){
- const form=document.activeElement?.closest('.board-composer'),viewport=window.visualViewport;
- if(!viewport||!form)return;
- const pane=$('messages'),visibleBottom=viewport.offsetTop+viewport.height;
- pane.style.maxHeight=Math.max(0,visibleBottom-pane.getBoundingClientRect().top)+'px';
- const rowBottom=form.querySelector('button').getBoundingClientRect().bottom;
- const overflow=rowBottom+8-pane.getBoundingClientRect().bottom;
- if(overflow>0)pane.scrollTop+=overflow;
 }
 async function saveComposer(event,item){
  event.preventDefault();
@@ -496,13 +487,8 @@ async function boot(){initClassic();
  for(const item of messageComposers){
   const form=$(item.form);
   form.onsubmit=event=>saveComposer(event,item);
-  form.addEventListener('focusin',fitShoutComposer);
-  form.addEventListener('focusout',event=>{
-   if(!form.contains(event.relatedTarget))$('messages').style.removeProperty('max-height');
-  });
   $(item.field).oninput=()=>{$(item.status).textContent='';refreshComposers();};
  }
- window.visualViewport?.addEventListener('resize',fitShoutComposer);
  for(const id of ['messageServer','messageTable'])$(id).onchange=()=>{$('messageStatus').textContent='';refreshMessageForm();};
  voiceCommands=new VoiceCommands({button:$('voiceToggle'),onError:()=>voiceCommands?.display('VOICE ERROR · RETRY'),onCommand:handleVoiceCommand});document.querySelectorAll('[data-pane]').forEach(b=>b.onclick=()=>pane(b.dataset.pane));if($('waitingForm'))$('waitingForm').onsubmit=async e=>{e.preventDefault();const name=$('waitingName').value,phone=$('waitingPhone').value,people=Number($('waitingGuests').value);try{const result=await send('WAIT_SAVE',{name,phone,people},{keepDialog:true,message:'GUEST SAVED TO WAITING LIST'});if(result&&$('waitingName').value===name&&$('waitingPhone').value===phone)$('waitingForm').reset();}catch(_){};};$('modalClose').onclick=closeDialog;$('shift').value=selectedShift;$('shift').onchange=()=>{selectedShift=$('shift').value;localStorage.setItem('fz_next_shift',selectedShift);seatDraft={};lastPanel='';selectFloorRotation();render();};$('role').onchange=()=>changeRole($('role').value);const menuGroups=[['SHIFT & SECTIONS',['setup','join','map','formation','correct']],['STAFF',['roster','cut']],['DATA & COMMUNICATION',['tableHistory','reservations','chat','shout','password','bar','undo','pending','clearAM','clearPM']]];$('operations').innerHTML=menuGroups.map(([title,ids])=>'<section class="menu-group"><div class="menu-group-title">'+title+'</div><div class="menu-grid">'+operations.filter(([id])=>ids.includes(id)&&!hiddenOperations.has(id)).map(([id,title,desc])=>`<button class="op-card ${id.startsWith('clear')?'danger':''}" data-op="${id}" ${id==='tableHistory'?'data-owner-only hidden':''}><strong>${title}</strong><small>${desc}</small></button>`).join('')+'</div></section>').join('');document.querySelectorAll('[data-op]').forEach(b=>b.onclick=()=>operation(b.dataset.op));
  connection=new HostConnection(options);

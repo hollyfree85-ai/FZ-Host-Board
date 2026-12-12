@@ -483,3 +483,21 @@ html[data-guest-lists="paused"] nav { grid-template-columns: repeat(4, minmax(0,
 .shout-slot{display:grid;grid-template-columns:minmax(0,1fr) 5em 7em 5em;gap:.4em;margin:.45em 0}
 .shout-slot>*{min-width:0}.shout-slot[data-token]:not([data-token=""]) button{background:#aa2549;color:white}
 @media(max-width:540px){.shout-slot{grid-template-columns:1fr 1fr 1fr}.shout-slot input[name=message]{grid-column:1/-1}}
+
+/* The message pane owns the full space above the host status and navigation. */
+#messages.active { height:100%; max-height:none; overflow:auto; }
+@media (min-width:760px) and (orientation:landscape) {
+  #messages.active {
+    display:grid; grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);
+    grid-template-rows:auto auto auto auto; align-content:start;
+    align-items:start; gap:12px 20px; padding:52px 18px 14px;
+  }
+  #messages h1 { grid-column:1/-1; margin:0; font-size:clamp(26px,3vw,48px); }
+  #specialShoutForm { grid-column:1; grid-row:2/5; }
+  #dailyMotivationForm,#messageForm,#messageStatus { grid-column:2; margin:0; }
+  #messages .board-composer h2,#messageForm label { font-size:clamp(18px,1.85vw,28px); }
+  #messageForm { gap:10px; }
+  #messageForm button,#messageForm select { min-height:44px; font-size:clamp(18px,2vw,32px); }
+  #messages .shout-slot { grid-template-columns:minmax(0,1fr) 4em 5.5em 4.5em; }
+  #messages .shout-slot>* { width:100%;min-height:44px; }
+}
