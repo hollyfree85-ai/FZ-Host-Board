@@ -6,7 +6,7 @@ async function reset({now=Date.now(),fetcher=fetch}={}) {
  const base=cfg.databaseURL+'/'+cfg.path;
  const configResponse=await fetcher(base+'/config.json');if(!configResponse.ok)throw Error('Config read failed');
  const config=await configResponse.json();if(!config?.tables)throw Error('Configuration missing');
- const day=C.dayAt(now),first=C.historyWeekStart(now);
+ const day=C.dayAt(now),first=C.historyStart(now);
  const archiveUrl=base+'/historyDays';
  // Prune even when a different client has already performed today's reset.
  const daysResponse=await fetcher(archiveUrl+'.json?shallow=true');if(!daysResponse.ok)throw Error('History date read failed');

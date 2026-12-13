@@ -118,17 +118,18 @@ class HistoryLogView {
       rendered.table === this.table.value) return;
   const day = new Date(today + 'T12:00:00Z');
   const days = [];
-  for (let i = 0; i < 7; i++) {
+  for (let i = 0; i < HostCore.historyDayCount; i++) {
    days.push(day.toISOString().slice(0, 10));
    day.setUTCDate(day.getUTCDate() - 1);
   }
-  const all = this.archive ? HostCore.weekHistoryRows({...state, historyDays:this.archive}, '', now) : [];
+  const all = this.archive ? HostCore.historyRows({...state, historyDays:this.archive}, '', now) : [];
   const ids = new Set(config.tables.map(t => t.id));
   for (const event of all) for (const table of HostCore.list(event.tables)) ids.add(table);
   const requestedTable = selectedTable ?? this.table.value;
   if (!this.archive && requestedTable) ids.add(requestedTable);
   const tables = [...ids].sort((a,b) => a.localeCompare(b, 'en', {numeric:true}));
-  this.options(this.date, [['','Last 7 business days'], ...days.map(d => [d,d])], resetDate ? '' : this.date.value);
+  const periods = [['','Last ' + HostCore.historyDayCount + ' business days'], ['last3','Last 3 business days']];
+  this.options(this.date, [...periods, ...days.map(d => [d,d])], resetDate ? '' : this.date.value);
   this.options(this.table, [['','All tables'], ...tables.map(t => [t,t])], requestedTable);
   this.retry.hidden = !this.error;
   if (!this.archive) {
@@ -142,13 +143,15 @@ class HistoryLogView {
    return;
   }
   const dateFilter = this.date.value, tableFilter = this.table.value;
-  const events = all.filter(e => (!dateFilter || e.day === dateFilter) &&
+  let scopeDays = days;
+  if (dateFilter === 'last3') scopeDays = days.slice(0,3);
+  else if (dateFilter) scopeDays = [dateFilter];
+  const events = all.filter(e => scopeDays.includes(e.day) &&
    (!tableFilter || HostCore.list(e.tables).includes(tableFilter)));
   this.rendered = {state,config,archive:this.archive,today,date:dateFilter,table:tableFilter};
   const rows = events.map(event => this.formatRow(event));
-  const dateLabel = dateFilter || days[6] + ' to ' + days[0];
+  const dateLabel = scopeDays.length === 1 ? scopeDays[0] : scopeDays[scopeDays.length-1] + ' to ' + scopeDays[0];
   const tableLabel = tableFilter || 'All tables';
-  const scopeDays = dateFilter ? [dateFilter] : days;
   const missing = scopeDays.filter(d => d < today && d !== state.day && !Object.prototype.hasOwnProperty.call(this.archive, d)).reverse();
   const coverageNote = missing.length ? 'No archived log available for ' + missing.join(', ') + '.' : '';
   this.coverage.textContent = coverageNote;

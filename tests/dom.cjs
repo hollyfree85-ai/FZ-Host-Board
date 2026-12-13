@@ -666,11 +666,15 @@ test('History Log filters yesterday’s joined R2/R3 seating for Owner and expor
  let prior=C.initial(cfg,yesterday);
  prior.shifts.PM=clone(shared.data.app.live.shifts.PM);
  prior.shifts.PM.rows[0].server='Megan';
-    prior.shifts.PM.rows.push({id:'libby',server:'Libby',section:'4',entries:[],cut:false});
+ prior.shifts.PM.rows.push({id:'libby',server:'Libby',section:'4',entries:[],cut:false});
  prior=C.reduce(prior,{type:'SEAT',id:'joined',at:yesterday,day,shift:'PM',table:'R2',secondary:['R3'],people:6,rowId:'aj'},cfg,yesterday);
  prior=C.reduce(prior,{type:'SEAT',id:'unrelated',at:yesterday+1000,day,shift:'PM',table:'B2',secondary:[],people:2,rowId:'bar'},cfg,yesterday+1000);
  prior=C.reduce(prior,{type:'MOVE',id:'moved',at:yesterday+300000,day,shift:'PM',table:'R2',target:'R1',secondary:['R3'],rowId:'libby'},cfg,yesterday+300000);
- shared.data.app.historyDays={[day]:prior.tableHistory};
+ const olderAt=NOW-9*86400000,olderDay=C.dayAt(olderAt);
+ let older=C.initial(cfg,olderAt);
+ older.shifts.PM=clone(shared.data.app.live.shifts.PM);
+ older=C.reduce(older,{type:'SEAT',id:'older',at:olderAt,day:olderDay,shift:'PM',table:'R2',secondary:['R3'],people:4,rowId:'aj'},cfg,olderAt);
+ shared.data.app.historyDays={[day]:prior.tableHistory,[olderDay]:older.tableHistory};
  const p=await page(shared);
  try{
   const w=p.w,d=w.document,tab=d.querySelector('[data-pane="historyLog"]'),pane=d.getElementById('historyLog');
@@ -709,6 +713,36 @@ test('History Log filters yesterday’s joined R2/R3 seating for Owner and expor
    for(const expected of ['R2','R3','Megan','6'])assert(entry.includes(expected));
    assert.match(entry,/5:00/i);
    assert(!entry.includes('Kibbler'));
+   const coverage=d.getElementById('historyLogCoverage');
+   async function exportFilter(period,table){
+    for(const [id,value] of [['historyLogDate',period],['historyLogTable',table]]){
+     const filter=d.getElementById(id);
+     filter.value=value;
+     assert.equal(filter.value,value,'filter is offered');
+     filter.dispatchEvent(new w.Event('change',{bubbles:true}));
+    }
+    report=null;
+    pdf.click();
+    await waitFor(()=>report,'export refreshed scope');
+    assert.equal(report.coverageNote,coverage.textContent);
+    return report;
+   }
+   const full=await exportFilter('','R3');
+   assert.equal(full.rows.length,3);
+   assert(full.rows.some(row=>row[0]===olderDay));
+   assert.equal(full.dateLabel,'2026-10-08 to 2026-10-21');
+   const short=await exportFilter('last3','R3');
+   assert.equal(short.rows.length,2);
+   assert.equal(short.dateLabel,'2026-10-19 to 2026-10-21');
+   assert.equal(short.coverageNote,'No archived log available for 2026-10-19.');
+   const known=await exportFilter(day,'A4');
+   assert.equal(known.rows.length,0);
+   assert.equal(known.coverageNote,'');
+   assert(coverage.hidden);
+   const missing=await exportFilter('2026-10-19','R3');
+   assert.equal(missing.rows.length,0);
+   assert.match(missing.coverageNote,/No archived log available for 2026-10-19/);
+   assert(!coverage.hidden);
    report=null;
    const roles=d.getElementById('role');
    roles.value='Front Host';roles.dispatchEvent(new w.Event('change',{bubbles:true}));

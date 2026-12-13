@@ -7,7 +7,7 @@ test('archive failure preserves the outgoing Board, and a changed live ETag arch
  const old=C.initial(config,now-86400000);
  const event={day:old.day,at:now-86400000,sequence:1,changes:[{action:'SEATED',tables:['R2','R3']}]};
  old.tableHistory={first:event};
- const historyDays={'2026-10-12':{expired:event},'2026-10-19':{retained:event}};
+ const historyDays={'2026-10-08':{expired:event},'2026-10-09':{retained:event}};
  let failArchive=true,live=old,reads=0,liveWrites=0;
  const fetcher=async(url,opt={})=>{
   if(url.endsWith('/config.json'))return {ok:true,json:async()=>config};
@@ -31,7 +31,7 @@ test('archive failure preserves the outgoing Board, and a changed live ETag arch
  assert.equal(liveWrites,0);assert.equal(live.day,old.day);
  failArchive=false;assert.equal((await reset({now,fetcher})).reset,true);
  assert.deepEqual(Object.keys(historyDays[old.day]),['first','second']);
- assert.equal(historyDays['2026-10-12'],undefined);
- assert.ok(historyDays['2026-10-19']);assert.equal(live.historyDays,undefined);
+ assert.equal(historyDays['2026-10-08'],undefined);
+ assert.ok(historyDays['2026-10-09']);assert.equal(live.historyDays,undefined);
  assert.equal(live.day,C.dayAt(now));
 });

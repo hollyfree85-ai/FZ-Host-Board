@@ -47,7 +47,7 @@ Formation & Servers; Breaking Section; Edit Table Map; Edit Formation; Correct W
 
 Floor supports Ready, Clean, Move/Change, Edit People, Delete Party/Remove Board and Edit Secondary. Deleting from any member table removes the entire linked party from the Board and makes all its tables READY in one database transaction. Undo restores the same party if its tables are still available and preserves newer entries.
 
-Owners can open History Log to review or download a filtered PDF of the current Huntsville business day and the six preceding days. Table filters include linked tables and moves. Seating times reflect Board entries. Each daily reset archives the outgoing table log and removes expired days. Bounded Undo and operation receipts are current-day operational data. Table maps, roster, formation templates, reservations and communications are separate from the daily live state.
+Owners can open History Log to review or download a filtered PDF of the current Huntsville business day and the thirteen preceding days. Table filters include linked tables and moves. Seating times reflect Board entries. Each daily reset archives the outgoing table log and removes expired days. Bounded Undo and operation receipts are current-day operational data. Table maps, roster, formation templates, reservations and communications are separate from the daily live state.
 
 ## Realtime and daily reset
 

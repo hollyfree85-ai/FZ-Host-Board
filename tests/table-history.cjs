@@ -24,36 +24,52 @@ test('a linked-table party and subsequent edit retain their distinct event times
  const next=Date.parse('2026-11-17T10:00:00Z');
  const archived=C.resetBoardDay({live:f.state,config},{id:'roll',type:'DAILY_RESET',at:next},next);f.set(archived.live);
  assert.deepEqual(C.tableHistoryRows(f.state,'B2',next),[]);
- const rows=C.weekHistoryRows({...f.state,historyDays:archived.historyDays},'B2',next);
+ const rows=C.historyRows({...f.state,historyDays:archived.historyDays},'B2',next);
  assert.equal(rows.length,1);
  assert.equal(rows[0].day,'2026-11-16');
  assert.equal(rows[0].at,edit.at); assert.equal(rows[0].to.seatedAt,original.at);
  assert.deepEqual(rows[0].to.secondary,['B2']);
- assert.deepEqual(C.weekHistoryRows({...f.state,historyDays:archived.historyDays},'A4',next).map(r=>r.action),['TABLES_CHANGED','SEATED']);
+ assert.deepEqual(C.historyRows({...f.state,historyDays:archived.historyDays},'A4',next).map(r=>r.action),['TABLES_CHANGED','SEATED']);
  f.run('CLEAR',{at:next+1});
- assert.equal(C.weekHistoryRows({...f.state,historyDays:archived.historyDays},'B2',next).length,1);
+ assert.equal(C.historyRows({...f.state,historyDays:archived.historyDays},'B2',next).length,1);
 });
 
-test('retention is seven Chicago operating dates including today, even across DST and skipped reset days',()=>{
+test('retention is fourteen Chicago operating dates including today, even across DST and skipped reset days',()=>{
  const now=Date.parse('2026-11-02T10:00:00Z');
- assert.equal(C.historyWeekStart(now),'2026-10-27');
- assert.equal(C.historyWeekStart(now-1),'2026-10-26');
- const config={tables:[]},old=C.initial(config,Date.parse('2026-10-26T18:00:00Z'));
+ assert.equal(C.historyDayCount,14);
+ assert.equal(C.historyStart(now),'2026-10-20');
+ assert.equal(C.historyStart(now-1),'2026-10-19');
+ const config={tables:[]},old=C.initial(config,Date.parse('2026-10-19T18:00:00Z'));
  const makeLog=day=>({log:{day,at:Date.parse(day+'T18:00:00Z'),sequence:1,changes:[{action:'SEATED',tables:['R2','R3']}]}});
- old.tableHistory=makeLog(old.day);const historyDays={'2026-10-25':makeLog('2026-10-25')};
- assert.equal(C.weekHistoryRows(old,'R3',now-1).length,1);
+ old.tableHistory=makeLog(old.day);const historyDays={'2026-10-18':makeLog('2026-10-18')};
+ assert.equal(C.historyRows(old,'R3',now-1).length,1);
  const reset=(s)=>C.resetBoardDay({config,live:s,historyDays},{id:'newDay',type:'DAILY_RESET',at:now,day:s.day},now);
  assert.deepEqual(reset(old).historyDays,{});
- old.day='2026-10-27';old.tableHistory=makeLog(old.day);
- const s=reset(old);assert.deepEqual(Object.keys(s.historyDays),['2026-10-27']);
- assert.equal(C.weekHistoryRows({...s.live,historyDays:s.historyDays},'R3',now).length,1);
- assert.deepEqual(C.weekHistoryRows({...s.live,historyDays:s.historyDays},'R3',now+86400000),[]);
+ old.day='2026-10-20';old.tableHistory=makeLog(old.day);
+ const s=reset(old);assert.deepEqual(Object.keys(s.historyDays),['2026-10-20']);
+ assert.equal(C.historyRows({...s.live,historyDays:s.historyDays},'R3',now).length,1);
+ assert.deepEqual(C.historyRows({...s.live,historyDays:s.historyDays},'R3',now+86400000),[]);
+});
+
+test('when day fifteen begins only the oldest of the fourteen operating dates expires',()=>{
+ const first=Date.parse('2026-11-01T19:00:00Z'),oneDay=86400000;
+ let board={config,live:C.initial(config,first)};
+ const dates=[];
+ for(let index=0;index<15;index++){
+  const now=first+index*oneDay,day=C.dayAt(now);
+  if(index)board=C.resetBoardDay(board,{id:'reset_'+day,type:'DAILY_RESET',at:now},now);
+  board.live.tableHistory={['seat_'+day]:{day,at:now,changes:[{action:'SEATED',tables:['R2','R3']}]}};
+  dates.push(day);
+  const rows=C.historyRows({...board.live,historyDays:board.historyDays},'R3',now);
+  assert.deepEqual(rows.map(row=>row.day),dates.slice(-14).reverse());
+ }
+ assert.deepEqual(Object.keys(board.historyDays).sort(),dates.slice(1,-1));
 });
 
 test('history row IDs are stable across filters and unrelated guest records are never archived',()=>{
  const f=fixture();seat(f);seat(f,{table:'A1'});f.run('CLEAR_SHIFT',{shift:'PM'});
- const events=C.weekHistoryRows(f.state,'',at+100000);
- assert.equal(C.weekHistoryRows(f.state,'A1',at+100000)[0].id,events.find(r=>r.action==='SHIFT_CLEARED'&&r.tables.includes('A1')).id);
+ const events=C.historyRows(f.state,'',at+100000);
+ assert.equal(C.historyRows(f.state,'A1',at+100000)[0].id,events.find(r=>r.action==='SHIFT_CLEARED'&&r.tables.includes('A1')).id);
  f.state.waiting={a:{name:'PRIVATE GUEST',phone:'PRIVATE NUMBER'}};
  const next=at+86400000;const archived=C.resetBoardDay({live:f.state,config},{id:'daily',type:'DAILY_RESET',at:next},next);
  assert.doesNotMatch(JSON.stringify(archived.historyDays),/PRIVATE/);
