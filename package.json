@@ -1,19 +1,18 @@
 {
   "name": "fz-host-board-next",
-  "version": "1.2.119",
+  "version": "1.2.120",
   "private": true,
   "description": "Realtime host Board and Floor with atomic party operations",
   "scripts": {
     "test": "node --test --test-skip-pattern='^(PM Formation & Servers saves Closer|Manager cut alert names servers|Formation editor includes PM flags|Front Host and Floor Host receive overdue reviews|Host cut review catches up on focus)' tests/*.cjs tests/*.mjs",
-    "check": "node scripts/check.cjs",
+    "check": "node scripts/prepare-history-pdf.cjs && node scripts/check.cjs",
     "daily-reset": "node scripts/daily-reset.cjs"
   },
   "engines": {
     "node": ">=22"
   },
   "devDependencies": {
-    "jsdom": "26.1.0"
+    "jsdom": "26.1.0",
+    "pdfmake": "0.2.20"
   }
 }
-
-

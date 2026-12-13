@@ -501,3 +501,25 @@ html[data-guest-lists="paused"] nav { grid-template-columns: repeat(4, minmax(0,
   #messages .shout-slot { grid-template-columns:minmax(0,1fr) 4em 5.5em 4.5em; }
   #messages .shout-slot>* { width:100%;min-height:44px; }
 }
+
+/* Keep all available tabs on one row as role and guest-list settings change. */
+html nav[aria-label="Main navigation"],
+html[data-guest-lists="paused"] nav[aria-label="Main navigation"] {
+ grid-template-columns: none;
+ grid-auto-flow: column;
+ grid-auto-columns: minmax(0, 1fr);
+}
+#historyLog { padding: 55px clamp(12px, 3vw, 42px) 20px; }
+#historyLog h1 { margin: 10px 0; }
+.history-log-toolbar { display:flex; gap:12px; align-items:end; flex-wrap:wrap; }
+.history-log-toolbar label { display:grid; gap:6px; font-weight:700; }
+.history-log-toolbar select { width:100%; }
+#historyLogSummary { font-weight:700; }
+#historyLog .table-log-scroll { max-height:none; }
+#historyLog .table-log th { width:auto; }
+#historyLog .table-log td { font-weight:normal; font-size:16px; }
+@media (min-width:721px) {
+ #historyLog .table-log th:nth-child(1) { width:14%; }
+ #historyLog .table-log th:nth-child(2) { width:20%; }
+ #historyLog .table-log th:nth-child(5) { width:8%; }
+}

@@ -232,9 +232,42 @@ function tableHistoryChanges(before,s,cmd,restoring){
  }
  return changes;
 }
+function historyWeekStart(now=Date.now()){
+ const first=new Date(dayAt(now)+'T12:00:00Z');
+ first.setUTCDate(first.getUTCDate()-6);
+ return first.toISOString().slice(0,10);
+}
+function historyRowsForDay(log,day,table){
+ return Object.entries(log||{}).filter(([,event])=>event?.day===day).flatMap(([id,event])=>
+  list(event.changes).map((change,index)=>({id:id+'_'+index,day,at:event.at,sequence:event.sequence||0,...change}))
+   .filter(change=>!table||list(change.tables).includes(table)));
+}
+function newestHistoryFirst(a,b){
+ return b.at-a.at||b.sequence-a.sequence||a.id.localeCompare(b.id);
+}
 function tableHistoryRows(s,table='',now=Date.now()){
- const day=dayAt(now);if(s?.day!==day)return [];
- return Object.entries(s.tableHistory||{}).filter(([,event])=>event.day===day).flatMap(([id,event])=>list(event.changes).filter(change=>!table||list(change.tables).includes(table)).map((change,index)=>({id:id+'_'+index,at:event.at,sequence:event.sequence||0,...change}))).sort((a,b)=>b.at-a.at||b.sequence-a.sequence||a.id.localeCompare(b.id));
+ const day=dayAt(now);
+ return s?.day===day?historyRowsForDay(s.tableHistory,day,table).sort(newestHistoryFirst):[];
+}
+function weekHistoryRows(s,table='',now=Date.now()){
+ if(!s)return [];
+ const first=historyWeekStart(now),last=dayAt(now);
+ const days={...s.historyDays};
+ if(s.day)days[s.day]={...days[s.day],...s.tableHistory};
+ return Object.entries(days).filter(([day])=>day>=first&&day<=last)
+  .flatMap(([day,log])=>historyRowsForDay(log,day,table)).sort(newestHistoryFirst);
+}
+// Only the daily rollover needs a transaction covering both the outgoing log
+// and its sibling archive. Routine seating writes stay under /live.
+function resetBoardDay(board,cmd,now=cmd.at){
+ if(!board?.live||!board.config||cmd.type!=='DAILY_RESET')fail('Current Board is unavailable.');
+ const day=dayAt(cmd.at),oldDay=board.live.day;
+ if(oldDay>=day)return board;
+ const first=historyWeekStart(cmd.at);
+ const historyDays=Object.fromEntries(Object.entries(board.historyDays||{}).filter(([date])=>date>=first&&date<day));
+ const log=board.live.tableHistory;
+ if(oldDay>=first&&log&&Object.keys(log).length)historyDays[oldDay]={...historyDays[oldDay],...log};
+ return {...board,historyDays,live:reduce(board.live,cmd,board.config,now)};
 }
 // The server screen reads only this limited projection. Keep it in the seating transaction.
 function syncServerScreen(s,cmd){
@@ -441,7 +474,7 @@ function reduce(raw,cmd,config,now=cmd.at){let s=normalize(raw,config);if(!cmd.i
  const tableChanges=tableHistoryChanges(tableBefore,s,cmd,tableRestore);if(tableChanges.length)s.tableHistory[cmd.id]={day:s.day,at:cmd.at,sequence:Object.keys(s.tableHistory).length+1,changes:tableChanges};
  s.revision=(s.revision||0)+1;s.updatedAt=cmd.at;s.receipts[cmd.id]={type:cmd.type,at:cmd.at};for(const id of Object.keys(s.receipts).sort((a,z)=>s.receipts[z].at-s.receipts[a].at).slice(80))delete s.receipts[id];for(const board of Object.values(s.shifts))syncSectionAssignments(board,config);syncServerScreen(s,cmd);return validate(s);
 }
-return {shiftFormation,openSectionOptions,startingTurns,rotationTurns,rowHasSection,sharedSections,fixedSection,tableRows,tableSectionLabel,syncSectionAssignments,sectionFor,isBarSection,partyLimit,checkPartyLimit,tableHistoryRows,reservationUndoExpiry,reservationUndoAvailable,reservationUndoExpired,cutTimeLabel,cutTimeAt,scheduledCuts,placeSectionLabels,copy,list,canonical,staffName,uid,dayAt,reservationTime,reservationDue,initial,normalize,rowOf,autoSkip,slots,sectionOrder,rotationRows,boardTableCount,boardRotationRows,nextBoardRow,recoveryMs,latestSeating,deferredTurn,partyFor,members,risk,reduce,validate};
+return {shiftFormation,openSectionOptions,startingTurns,rotationTurns,rowHasSection,sharedSections,fixedSection,tableRows,tableSectionLabel,syncSectionAssignments,sectionFor,isBarSection,partyLimit,checkPartyLimit,tableHistoryRows,weekHistoryRows,historyWeekStart,resetBoardDay,reservationUndoExpiry,reservationUndoAvailable,reservationUndoExpired,cutTimeLabel,cutTimeAt,scheduledCuts,placeSectionLabels,copy,list,canonical,staffName,uid,dayAt,reservationTime,reservationDue,initial,normalize,rowOf,autoSkip,slots,sectionOrder,rotationRows,boardTableCount,boardRotationRows,nextBoardRow,recoveryMs,latestSeating,deferredTurn,partyFor,members,risk,reduce,validate};
 });
 
 

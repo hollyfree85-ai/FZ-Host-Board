@@ -38,12 +38,26 @@ class HostConnection{
   if(previous&&previous.id!==cmd.id&&!this.state.receipts[previous.id])throw Error('A previous operation is unresolved. Use Recheck pending operation in Operations.');
   this.busy=true;this.status();this.savePending(cmd);const started=performance.now();let reductionError=null,attempts=0;
   try{
-   const update=current=>{attempts++;reductionError=null;try{return cmd.quotaAtomic?ReservationQuota.reduceBoard(current,cmd,this.now()):HostCore.reduce(current,cmd,this.config,this.now());}catch(e){reductionError=e;return undefined;}};
-   const result=await (cmd.quotaAtomic?this.boardTransaction(update):this.liveRef.transaction(update,undefined,false));
+   const rollover=cmd.type==='DAILY_RESET',atRoot=rollover||cmd.quotaAtomic;
+   const update=current=>{
+    attempts++;reductionError=null;
+    try{
+     if(rollover)return HostCore.resetBoardDay(current,cmd,this.now());
+     if(cmd.quotaAtomic)return ReservationQuota.reduceBoard(current,cmd,this.now());
+     return HostCore.reduce(current,cmd,this.config,this.now());
+    }catch(e){reductionError=e;return undefined;}
+   };
+   const result=await (atRoot?this.boardTransaction(update):this.liveRef.transaction(update,undefined,false));
    if(!result.committed)throw reductionError||Error('Operation was not committed. Reload the current table.');
-   const databaseMs=Math.round(performance.now()-started);this.raw=cmd.quotaAtomic?result.snapshot.val().live:result.snapshot.val();this.adopt();this.clearPending();return {state:this.state,elapsed:Math.round(performance.now()-started),databaseMs,attempts,id:cmd.id};
+   const databaseMs=Math.round(performance.now()-started);this.raw=atRoot?result.snapshot.val().live:result.snapshot.val();this.adopt();this.clearPending();return {state:this.state,elapsed:Math.round(performance.now()-started),databaseMs,attempts,id:cmd.id};
   }catch(e){if(reductionError){this.clearPending();throw reductionError;}throw Error('Database did not confirm this operation. Recheck before retrying. '+e.message);}
   finally{this.busy=false;this.status();}
+ }
+ async readHistoryDays(){
+  if(!this.connected)throw Error('Reconnect to load previous operating days.');
+  const snapshot=await this.ref.child('historyDays').get();
+  if(!this.connected)throw Error('Disconnected while loading previous operating days.');
+  return snapshot.val()||{};
  }
  async recoverPending(){const cmd=this.readPending();if(!cmd)return {resolved:true};if(this.state.receipts[cmd.id]){this.clearPending();return {resolved:true};}return this.run(cmd);}
  updateConfig(change){if(!this.connected)throw Error('Not connected.');return this.ref.child('config').transaction(value=>{if(!value)return;return change(HostCore.copy(value));},undefined,false).then(r=>{if(!r.committed)throw Error('Configuration changed. Try again.');return r.snapshot.val();});}
