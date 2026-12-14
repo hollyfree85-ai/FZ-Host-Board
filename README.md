@@ -57,6 +57,8 @@ The operational day starts at 04:00 America/Chicago, including daylight saving c
 
 Firebase uses the existing project, under `juicyTableLive/JUICY-HUNTSVILLE/hostBoardNextV1`. No legacy operational branch is written. Existing database access rules are unchanged. The manager password is an application UI gate; it is not Firebase Authentication or database authorization.
 
+On the Board, an entered host can press **Start PM Shift** to announce the evening shift on the server TV. A confirmed press switches that host device to PM. It keeps both rosters and all seated parties intact. Multiple presses within 20 seconds produce one announcement, and the button becomes available again for a deliberate replay. The TV can receive the event for three minutes. Selecting PM with the shift picker only changes the displayed Board.
+
 ## Build and deploy
 
 Node 22+: `npm install`, `npm run check`, `npm test`. Publish `dist` as static files. The included GitHub Pages workflow runs checks and publishes on pushes to `main`; GitHub Pages must be available for the repository. The daily reset workflow requires GitHub Actions enabled.

@@ -1,7 +1,7 @@
 (function(root){'use strict';
 class HostConnection{
  constructor(options){this.options=options;this.config=null;this.state=null;this.connected=false;this.offset=0;this.busy=false;this.onState=()=>{};this.onConfig=()=>{};this.onStatus=()=>{};this.pendingKey='fz_host_next_pending_v1';this.unsub=[];this.app=root.firebase.apps.find(a=>a.name==='fz-host-next')||root.firebase.initializeApp({databaseURL:options.databaseURL},'fz-host-next');this.db=this.app.database();this.ref=this.db.ref(options.path);this.liveRef=this.ref.child('live');}
- readPending(){let cmd=this.pendingMemory;if(!cmd)try{cmd=JSON.parse(localStorage.getItem(this.pendingKey)||'null');}catch(_){}if(cmd&&cmd.type!=='DAILY_RESET'&&Number.isFinite(cmd.at)&&this.now()-cmd.at>120000){this.clearPending();return null;}return cmd||null;}
+ readPending(){let cmd=this.pendingMemory;if(!cmd)try{cmd=JSON.parse(localStorage.getItem(this.pendingKey)||'null');}catch(_){}if(cmd?.type==='PM_SHIFT_START'){this.clearPending();return null;}if(cmd&&cmd.type!=='DAILY_RESET'&&Number.isFinite(cmd.at)&&this.now()-cmd.at>120000){this.clearPending();return null;}return cmd||null;}
  savePending(cmd){this.pendingMemory=cmd;try{localStorage.setItem(this.pendingKey,JSON.stringify(cmd));}catch(_){} }
  clearPending(){this.pendingMemory=null;try{localStorage.removeItem(this.pendingKey);}catch(_){} }
  now(){return Date.now()+this.offset;}
@@ -36,12 +36,16 @@ class HostConnection{
   if(this.busy)throw Error('An operation is still waiting for confirmation.');if(!this.connected||!this.state||!this.config)throw Error('Not connected. Wait for LIVE before changing the Board.');
   const previous=this.readPending();
   if(previous&&previous.id!==cmd.id&&!this.state.receipts[previous.id])throw Error('A previous operation is unresolved. Use Recheck pending operation in Operations.');
-  this.busy=true;this.status();this.savePending(cmd);const started=performance.now();let reductionError=null,attempts=0;
+  this.busy=true;this.status();
+  // Starting a shift is a live announcement. Never replay a stored button press after a restart.
+  if(cmd.type!=='PM_SHIFT_START')this.savePending(cmd);
+  const started=performance.now();let reductionError=null,attempts=0;
   try{
    const rollover=cmd.type==='DAILY_RESET',atRoot=rollover||cmd.quotaAtomic;
    const update=current=>{
     attempts++;reductionError=null;
     try{
+     if(cmd.type==='PM_SHIFT_START'&&!this.connected)throw Error('Not connected. Press Start PM Shift when LIVE.');
      if(rollover)return HostCore.resetBoardDay(current,cmd,this.now());
      if(cmd.quotaAtomic)return ReservationQuota.reduceBoard(current,cmd,this.now());
      return HostCore.reduce(current,cmd,this.config,this.now());

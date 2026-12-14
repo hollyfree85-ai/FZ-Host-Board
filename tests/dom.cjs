@@ -796,3 +796,78 @@ test('History Log filters yesterday’s joined R2/R3 seating for Owner and expor
   assert.deepEqual(p.errors,[]);
  }finally{await pause(30);p.dom.window.close();}
 });
+
+test('PM shift start on two Board tablets waits for acknowledgement, deduplicates, then allows a deliberate replay',async()=>{
+ const shared=fixture(),a=await page(shared),b=await page(shared);
+ try{
+  const [da,db]=[a,b].map(p=>p.w.document);
+  // Drive the browser's cooldown timer against the fixture clock without waiting twenty real seconds.
+  const schedule=a.w.setTimeout.bind(a.w);
+  a.w.setTimeout=(fn,ms,...args)=>schedule(fn,ms>=20000&&ms<=20001?25:ms,...args);
+  da.querySelector('[data-entry-role="Front Host"]').click();
+  db.querySelector('[data-entry-role="Front Host"]').click();
+  da.getElementById('shiftBadge').click();
+  assert.equal(da.getElementById('shift').value,'AM');
+  assert.equal(db.getElementById('shift').value,'PM');
+  assert.equal(shared.data.app.live.pmShiftStart,undefined,'entering a role or selecting a shift must be silent');
+  const buttonA=da.getElementById('startPmShift'),buttonB=db.getElementById('startPmShift');
+  for(const button of [buttonA,buttonB]){
+   assert.ok(button);
+   assert.ok(!button.hidden&&!button.disabled);
+  }
+  shared.setDelay(100);
+  buttonA.click();
+  buttonB.click();
+  assert.equal(da.getElementById('shift').value,'AM');
+  assert.equal(shared.data.app.live.pmShiftStart,undefined);
+  await waitFor(()=>!a.w.FZHostApp.connection.busy&&!b.w.FZHostApp.connection.busy&&shared.data.app.live.pmShiftStart,'PM start confirmed');
+  const first=clone(shared.data.app.live.pmShiftStart);
+  assert.equal(first.at,NOW);assert.equal(first.day,C.dayAt(NOW));
+  assert.deepEqual(shared.data.app.live.serverScreen.pmShiftStart,first);
+  assert.equal(da.getElementById('shift').value,'PM');
+  for(const button of [buttonA,buttonB]){
+   assert.match(button.textContent,/PM shift announced/i);
+   assert.equal(button.disabled,true);
+  }
+  buttonB.click();
+  assert.deepEqual(shared.data.app.live.pmShiftStart,first);
+  const after=NOW+20001;
+  a.w.Date.now=()=>after;
+  await waitFor(()=>!buttonA.disabled,'cooldown expires without another Board write');
+  assert.deepEqual(shared.data.app.live.pmShiftStart,first,'the cooldown expiring must not replay by itself');
+  buttonA.click();
+  await waitFor(()=>shared.data.app.live.pmShiftStart?.id!==first.id&&!a.w.FZHostApp.connection.busy,'second deliberate PM announcement');
+  assert.equal(shared.data.app.live.pmShiftStart.at,after);
+  assert.deepEqual(a.errors,[]);assert.deepEqual(b.errors,[]);
+ }finally{await pause(50);a.dom.window.close();b.dom.window.close();}
+});
+
+test('PM announcements are not reissued from a disconnected click, lost acknowledgement or remembered pending command',async()=>{
+ const p=await page();
+ try{
+  const d=p.w.document,c=p.w.FZHostApp.connection;
+  d.querySelector('[data-entry-role="Front Host"]').click();
+  const button=d.getElementById('startPmShift');
+  c.connected=false;c.status();
+  button.click();
+  assert.equal(p.shared.data.app.live.pmShiftStart,undefined);
+  assert.equal(c.readPending(),null);
+  c.connected=true;c.status();
+  const cmd=c.command('PM_SHIFT_START',{shift:'PM'});
+  const previous=c.liveRef.transaction;
+  c.liveRef.transaction=async(...args)=>{
+   await previous.apply(c.liveRef,args);
+   throw Error('Fixture connection dropped after committing');
+  };
+  try{await assert.rejects(c.run(cmd));}finally{c.liveRef.transaction=previous;}
+  assert.equal(p.shared.data.app.live.pmShiftStart.id,cmd.id);
+  assert.equal(c.readPending(),null);
+  p.w.Date.now=()=>NOW+21000;
+  const forgotten=c.command('PM_SHIFT_START',{shift:'PM'});
+  p.w.localStorage.setItem(c.pendingKey,JSON.stringify(forgotten));
+  const commits=p.shared.commits.length;
+  await c.recoverPending().catch(()=>{});
+  assert.equal(p.shared.data.app.live.pmShiftStart.id,cmd.id);
+  assert.equal(p.shared.commits.length,commits);
+ }finally{await pause(40);p.dom.window.close();}
+});
