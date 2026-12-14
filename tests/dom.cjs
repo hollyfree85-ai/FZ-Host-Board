@@ -1,13 +1,13 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),{webcrypto}=require('node:crypto');
 const {JSDOM,ResourceLoader,VirtualConsole}=require('jsdom');const C=require('../dist/core.js');const ROOT=path.resolve(__dirname,'../dist'),NOW=Date.parse('2026-10-21T22:00:00Z');const pause=n=>new Promise(r=>setTimeout(r,n));const clone=v=>JSON.parse(JSON.stringify(v??null));
-function fixture(){const cfg={tables:JSON.parse(fs.readFileSync(ROOT+'/seed-tables.json')),servers:JSON.parse(fs.readFileSync(ROOT+'/seed-servers.json')),formations:JSON.parse(fs.readFileSync(ROOT+'/seed-formations.json'))};const live=C.initial(cfg,NOW);live.shifts.PM={formation:'test',rows:[{id:'aj',server:'A.J.',section:'2',cut:false,beeper:'',barAuto:true,entries:[]},{id:'bar',server:'Sarah Kibler',section:'BAR',cut:false,beeper:'',barAuto:true,entries:[]}],assignments:{B2:'aj',B3:'aj'}};const data={app:{config:cfg,live}},listeners=new Set(),commits=[];let version=0,delay=15;
+function fixture(now=NOW){const cfg={tables:JSON.parse(fs.readFileSync(ROOT+'/seed-tables.json')),servers:JSON.parse(fs.readFileSync(ROOT+'/seed-servers.json')),formations:JSON.parse(fs.readFileSync(ROOT+'/seed-formations.json'))};const live=C.initial(cfg,now);live.shifts.PM={formation:'test',rows:[{id:'aj',server:'A.J.',section:'2',cut:false,beeper:'',barAuto:true,entries:[]},{id:'bar',server:'Sarah Kibler',section:'BAR',cut:false,beeper:'',barAuto:true,entries:[]}],assignments:{B2:'aj',B3:'aj'}};const data={app:{config:cfg,live}},listeners=new Set(),commits=[];let version=0,delay=15;
  const read=parts=>clone(parts.reduce((v,k)=>v?.[k],data));const set=(parts,value)=>{let target=data;for(const p of parts.slice(0,-1))target=target[p]??={};if(value===null)delete target[parts.at(-1)];else target[parts.at(-1)]=clone(value);version++;for(const l of listeners){if(l.parts[0]==='.info')continue;const value=read(l.parts);if(l.event==='value')queueMicrotask(()=>l.fn(snapshot(value,l.parts.at(-1))));else for(const [key,v]of Object.entries(value||{}))if(!l.seen.has(key)){l.seen.add(key);queueMicrotask(()=>l.fn(snapshot(v,key)));}}};
  const snapshot=(value,key='')=>({key,val:()=>clone(value),exists:()=>value!=null});
  function ref(parts){return {child:p=>ref([...parts,...p.split('/')]),on(event,fn){const l={parts,event,fn,seen:new Set(),ready:false};listeners.add(l);const v=parts[0]==='.info'?parts[1]==='connected'?true:0:read(parts);if(event==='value')queueMicrotask(()=>{l.ready=true;fn(snapshot(v,parts.at(-1)));});else for(const [key,value]of Object.entries(v||{})){l.seen.add(key);queueMicrotask(()=>fn(snapshot(value,key)));}},off(event,fn){for(const l of listeners)if(l.fn===fn)listeners.delete(l);},onDisconnect:()=>({remove:async()=>{}}),get:async()=>snapshot(read(parts)),set:async v=>{set(parts,v);},remove:async()=>{set(parts,null);},update:async patch=>{for(const [key,value]of Object.entries(patch))set([...parts,...key.split('/')],value);},push:async value=>{const key='key_'+webcrypto.randomUUID();set([...parts,key],value);return ref([...parts,key]);},orderByKey(){return this;},limitToLast(){return this;},transaction:async(fn,cb,applyLocally)=>{assert.equal(applyLocally,false,'operations suppress unconfirmed local events');for(let attempts=0;attempts<30;attempts++){const complete=parts.length!==1||[...listeners].some(l=>l.event==='value'&&l.parts.join('/')===parts.join('/')&&l.ready);const v=version,value=fn(complete?read(parts):null);if(value===undefined)return {committed:false,snapshot:snapshot(read(parts))};await pause(delay);if(v!==version)continue;set(parts,value);commits.push({path:parts.join('/'),revision:value.revision});return {committed:true,snapshot:snapshot(value)};}throw Error('Fixture contention');}};}
  const db={ref:p=>ref(p.split('/'))},firebase={apps:[],initializeApp(){const app={name:'fz-host-next',database:()=>db};this.apps.push(app);return app;}};return {data,firebase,commits,setDelay:n=>delay=n};}
 class Resources extends ResourceLoader{fetch(url){const u=new URL(url);if(u.origin!=='https://fzhost.test')throw Error('External QA traffic blocked');if(u.pathname.endsWith('firebase-app-compat.js'))return Promise.resolve(Buffer.from('window.firebase=window.__fixtureFirebase'));if(u.pathname.endsWith('firebase-database-compat.js'))return Promise.resolve(Buffer.from(''));return Promise.resolve(fs.readFileSync(ROOT+u.pathname));}}
 async function waitFor(fn,label,ms=6000){const end=Date.now()+ms;while(Date.now()<end){if(fn())return;await pause(10);}throw Error('Timed out: '+label);}
-async function page(shared=fixture()){const errors=[],vc=new VirtualConsole();vc.on('jsdomError',e=>{if(!/CSS stylesheet|navigation \(except/.test(e.message))errors.push(e.message);});const dom=new JSDOM(fs.readFileSync(ROOT+'/index.html','utf8'),{url:'https://fzhost.test/index.html',resources:new Resources(),runScripts:'dangerously',pretendToBeVisual:true,virtualConsole:vc,beforeParse(w){const RealDate=Date;w.Date=class extends RealDate{constructor(...args){super(...(args.length?args:[NOW]));}static now(){return NOW;}};Object.defineProperty(w,'crypto',{value:webcrypto});w.TextEncoder=TextEncoder;w.__fixtureFirebase=shared.firebase;if(shared.SpeechRecognition)w.SpeechRecognition=shared.SpeechRecognition;w.fetch=async()=>({ok:true,json:async()=>({databaseURL:'https://fixture.test',path:'app'})});w.confirm=()=>true;w.prompt=()=>null;w.HTMLElement.prototype.scrollIntoView=function(){};w.HTMLDialogElement.prototype.showModal=function(){this.setAttribute('open','');};w.HTMLDialogElement.prototype.close=function(){this.removeAttribute('open');};w.HTMLMediaElement.prototype.play=async()=>{};w.HTMLMediaElement.prototype.pause=()=>{};}});try{await waitFor(()=>dom.window.FZHostApp?.state&&dom.window.document.getElementById('connection').textContent==='LIVE','LIVE bootstrap',12000);}catch(error){const diagnostics=errors.join('; ')+' '+dom.window.document.getElementById('notice')?.textContent;dom.window.close();throw Error(error.message+' '+diagnostics);}return {w:dom.window,dom,shared,errors};}
+async function page(shared=fixture(),now=NOW){const errors=[],vc=new VirtualConsole();vc.on('jsdomError',e=>{if(!/CSS stylesheet|navigation \(except/.test(e.message))errors.push(e.message);});const dom=new JSDOM(fs.readFileSync(ROOT+'/index.html','utf8'),{url:'https://fzhost.test/index.html',resources:new Resources(),runScripts:'dangerously',pretendToBeVisual:true,virtualConsole:vc,beforeParse(w){const RealDate=Date;w.Date=class extends RealDate{constructor(...args){super(...(args.length?args:[now]));}static now(){return now;}};Object.defineProperty(w,'crypto',{value:webcrypto});w.TextEncoder=TextEncoder;w.__fixtureFirebase=shared.firebase;if(shared.SpeechRecognition)w.SpeechRecognition=shared.SpeechRecognition;w.fetch=async()=>({ok:true,json:async()=>({databaseURL:'https://fixture.test',path:'app'})});w.confirm=()=>true;w.prompt=()=>null;w.HTMLElement.prototype.scrollIntoView=function(){};w.HTMLDialogElement.prototype.showModal=function(){this.setAttribute('open','');};w.HTMLDialogElement.prototype.close=function(){this.removeAttribute('open');};w.HTMLMediaElement.prototype.play=async()=>{};w.HTMLMediaElement.prototype.pause=()=>{};}});try{await waitFor(()=>dom.window.FZHostApp?.state&&dom.window.document.getElementById('connection').textContent==='LIVE','LIVE bootstrap',12000);}catch(error){const diagnostics=errors.join('; ')+' '+dom.window.document.getElementById('notice')?.textContent;dom.window.close();throw Error(error.message+' '+diagnostics);}return {w:dom.window,dom,shared,errors};}
 async function seatUI(p){const w=p.w;w.document.querySelector('[data-table="B2"]').click();w.document.getElementById('seatPeople').value='6';w.document.getElementById('seatServer').value='aj';w.document.querySelector('[name=secondary][value="B3"]').checked=true;w.document.getElementById('seatForm').dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));await waitFor(()=>w.FZHostApp.state.tables.B2.status==='seated'&&!w.FZHostApp.connection.busy,'seat acknowledgement');}
 test('actual DOM: seat B2/AJ + B3 secondary, delete highlighted B3, Undo restores Board + both tables',async()=>{const p=await page();try{await seatUI(p);const id=p.w.FZHostApp.state.tables.B2.partyId;assert.equal(p.w.FZHostApp.state.tables.B3.partyId,id);p.w.document.querySelector('[data-table="B3"]').click();p.w.document.getElementById('deleteAction').click();await waitFor(()=>p.w.FZHostApp.state.tables.B3.status==='ready'&&!p.w.FZHostApp.connection.busy,'Delete');assert.equal(p.w.FZHostApp.state.tables.B2.status,'ready');assert.equal(p.w.FZHostApp.state.shifts.PM.rows[0].entries.length,0);assert(p.w.document.querySelector('[data-table="B3"]').classList.contains('selected'));p.w.document.getElementById('undoTableAction').click();await waitFor(()=>p.w.FZHostApp.state.tables.B3.status==='seated'&&!p.w.FZHostApp.connection.busy,'Undo');assert.equal(p.w.FZHostApp.state.tables.B2.partyId,id);assert.equal(p.w.FZHostApp.state.shifts.PM.rows[0].entries[0].id,id);assert.deepEqual(p.errors,[]);}finally{p.dom.window.close();}});
 test('two real DOM clients receive the same committed state without polling or REST locks',async()=>{const shared=fixture(),a=await page(shared),b=await page(shared);try{await seatUI(a);await waitFor(()=>b.w.FZHostApp.state.tables.B3.status==='seated','second tablet realtime');assert.equal(b.w.FZHostApp.state.tables.B2.partyId,a.w.FZHostApp.state.tables.B2.partyId);assert.equal(shared.commits.filter(c=>c.path==='app/live').length,1);assert(!shared.commits.some(c=>c.path.includes('lock')));}finally{a.dom.window.close();b.dom.window.close();}});
@@ -363,6 +363,49 @@ test('BAR wizard displays five-person maximum, blocks six and submits five',asyn
  d.getElementById('wizardPeople').value='6';d.getElementById('wizardPeople').dispatchEvent(new p.w.Event('input'));d.getElementById('wizardNext').click();assert.equal(d.getElementById('wizardStep').textContent,'STEP 2 OF 3');assert.equal(shared.commits.length,0);
  d.querySelector('[data-people="5"]').click();d.getElementById('wizardNext').click();d.getElementById('wizardNext').click();await waitFor(()=>p.w.FZHostApp.state.tables.H2.status==='seated'&&!p.w.FZHostApp.connection.busy,'BAR five-person seating');assert.equal(C.partyFor(p.w.FZHostApp.state,'H2').people,5);assert.deepEqual(p.errors,[]);
  }finally{await pause(30);p.dom.window.close();}
+});
+
+test('AM BAR wizard offers six on Friday and keeps the five-person limit on Saturday',async()=>{
+ for(const [day,weekday] of [['2026-11-20',true],['2026-11-21',false]]){
+  const now=Date.parse(day+'T18:00:00Z');
+  const shared=fixture(now),live=shared.data.app.live;
+  live.shifts.AM=clone(live.shifts.PM);
+  live.shifts.AM.assignments.H2='bar';
+  const p=await page(shared,now);
+  try{
+   const d=p.w.document;
+   d.querySelector('[data-entry-role="Front Host"]').click();
+   d.getElementById('shiftBadge').click();
+   d.querySelector('[data-row-seat="bar"]').click();
+   d.querySelector('[data-pick-table="H2"]').click();
+   d.getElementById('wizardNext').click();
+   const six=d.querySelector('[data-people="6"]');
+   assert.equal(six.disabled,!weekday);
+   assert.equal(d.getElementById('wizardPeople').max,weekday?'120':'5');
+   assert.equal(/MAXIMUM 5 GUESTS/.test(d.getElementById('wizardBody').textContent),!weekday);
+   if(weekday){
+    six.click();
+    d.getElementById('wizardNext').click();
+    const bartender=d.querySelector('[data-server="bar"]');
+    assert.equal(bartender.disabled,false);
+    bartender.click();
+    d.getElementById('wizardNext').click();
+    await waitFor(()=>p.w.FZHostApp.state.tables.H2.status==='seated'&&!p.w.FZHostApp.connection.busy,'weekday BAR seating');
+    const seated=C.partyFor(p.w.FZHostApp.state,'H2');
+    assert.equal(seated.people,6);
+    assert.equal(seated.rowId,'bar');
+    assert.equal(seated.shift,'AM');
+   }else{
+    const people=d.getElementById('wizardPeople');
+    people.value='6';
+    people.dispatchEvent(new p.w.Event('input'));
+    d.getElementById('wizardNext').click();
+    assert.equal(d.getElementById('wizardStep').textContent,'STEP 2 OF 3');
+    assert.equal(shared.commits.length,0);
+   }
+   assert.deepEqual(p.errors,[]);
+  }finally{await pause(30);p.dom.window.close();}
+ }
 });
 
 test('phone Floor zoom preserves every table coordinate and returns to the full physical map without writes',async()=>{

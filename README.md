@@ -14,7 +14,7 @@ Removed numeric guest quotas from every reservation time window, including host 
 
 ## 1.2.82 — shared 8-server tables and Section 3
 
-In `8 SERVER`, H1–H4 and M1–M2 are shared by Section 1 and BAR and display `1/Bar`. Both employees receive eligible recommendations; seating records and rotation remain with the chosen employee. BAR retains the five-guest limit.
+In `8 SERVER`, H1–H4 and M1–M2 are shared by Section 1 and BAR and display `1/Bar`. Both employees receive eligible recommendations; seating records and rotation remain with the chosen employee. BAR accepts larger parties during weekday AM shifts. In PM shifts and weekend AM shifts the BAR limit is five guests per party.
 
 `config.sectionRules` (seed: `dist/seed-section-rules.json`) fixes E1/F1 to Section 3 in every formation. In the combined `2 SERVER` formation they belong to the `3-5` employee while displaying Section 3. In `2 SERVER - 2`, Section 3 remains unstaffed. Formation changes preserve seated parties and their serving employee.
 
@@ -131,7 +131,7 @@ Skip duplicate confirmed-state adoption and unchanged Board/Floor DOM rebuilds d
 
 The former 5/4 SERVER template is now displayed as **5 SERVER**. Its existing storage key (`5_4 SERVER`) is retained so active shifts, history and older installed clients keep working. All five section assignments remain unchanged.
 
-**4 SERVER** has sections 2, 3, 4 and 5 with the same table membership as the five-server template. C1–C4 and D1–D3 are outside this formation. BAR contains H1–H4, M1, M2 and Bar 1–12; the five-guest BAR limit still applies. There are 49 distinct tables/seats in this template.
+**4 SERVER** has sections 2, 3, 4 and 5 with the same table membership as the five-server template. C1–C4 and D1–D3 are outside this formation. BAR contains H1–H4, M1, M2 and Bar 1–12; the five-guest BAR limit applies to PM shifts and weekend AM shifts. There are 49 distinct tables/seats in this template.
 
 The live configuration receives only the new template and its display labels. Existing shift selection, employees, rotation, seated parties, reservations and history are preserved. Select the desired formation through the existing Formation controls.
 

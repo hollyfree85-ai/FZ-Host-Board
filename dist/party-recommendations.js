@@ -57,6 +57,7 @@ function recommend({state,config,shift='PM',people,records={},now=Date.now(),all
  if(state?.day!==C.dayAt(now))return {...result,reason:'Wait for the current service day to load before searching.'};
  const board=state?.shifts?.[shift];
  if(!board?.formation||!config?.formations?.[board.formation])return {...result,reason:'Choose a formation before searching for tables.'};
+ const barLimit=C.barPartyLimit(state.day,shift);
  const allRows=C.rotationRows(board),rotationIndex=new Map(allRows.map((r,i)=>[r.id,i]));
  if(!allRows.some(r=>String(r.server||'').trim()))return {...result,reason:'Assign an active server to the current formation first.'};
  const deferred=new Map(allRows.map(r=>[r.id,C.deferredTurn(state,shift,r,now)]));
@@ -79,7 +80,7 @@ function recommend({state,config,shift='PM',people,records={},now=Date.now(),all
   const uniqueRows=[...new Map(assigned.map(r=>[r.id,r])).values()].sort((a,b)=>rotationIndex.get(a.id)-rotationIndex.get(b.id));
   const uniqueSections=[...new Set(sections)],crossSection=uniqueSections.length>1||uniqueRows.length>1;
   if(crossSection){if(!canCrossSections(people))continue;result.crossSectionCount++;if(!allowCrossSection)continue;}
-  const row=uniqueRows[0],load=loads.get(row.id),returnTurn=deferred.get(row.id),max=Math.min(option.max,C.partyLimit(board,config,ids,row));if(people>max)continue;
+  const row=uniqueRows[0],load=loads.get(row.id),returnTurn=deferred.get(row.id),max=Math.min(option.max,C.partyLimit(board,config,ids,row,'',barLimit));if(people>max)continue;
   const turns=C.rotationTurns(row);
   result.candidates.push({tables:[...ids],booth:ids.length===1&&booths.includes(ids[0]),seatingType:ids.length>1?'COMBINED TABLES':booths.includes(ids[0])?'BOOTH':/^bar\s*\d+$/i.test(ids[0])?'BAR STOOL':'TABLE',min:Math.min(option.min,max),max,section:uniqueSections.join(' / '),crossSection,rowId:row.id,server:row.server,turns,rotationTurns:turns,rotation:rotationIndex.get(row.id)+1,area:areaRank(ids),returnPriority:!!returnTurn?.eligible,returnAt:returnTurn?.at||0,returnReason:returnTurn?.reason||'',...load,afterGuests:load.activeGuests+people,servers:uniqueRows.map(r=>({name:r.server,section:r.section,...loads.get(r.id)}))});
   }
@@ -97,6 +98,7 @@ function search(args){
  const report=recommend(args);
  const {state,config,shift='PM',people,records={},now=Date.now()}=args,board=state?.shifts?.[shift];
  if(!Number.isInteger(people)||people<1||people>120||state?.day!==C.dayAt(now)||!config?.formations?.[board?.formation])return report;
+ const barLimit=C.barPartyLimit(state.day,shift);
  const current=C.shiftFormation(board,config),known=new Set(C.list(config.tables).map(t=>t.id)),activeRows=C.rotationRows(board).filter(r=>String(r.server||'').trim()),activeMap=new Map(activeRows.map(r=>[r.id,r]));
  const currentTables=new Set(Object.values(current).flatMap(C.list));
  const held=heldTables(records,state.day,now);
@@ -126,8 +128,8 @@ function search(args){
    });
    if(sections.some(s=>!s))continue;
    const crossSection=new Set(sections).size>1;if(crossSection&&(!canCrossSections(people)||args.allowCrossSection===false))continue;
-   const max=Math.min(option.max,sections.some(C.isBarSection)?5:120,C.partyLimit(board,config,ids,null,planFormation));if(people>max)continue;
-   const choices=serverChoices.filter(choice=>people<=C.partyLimit(board,config,ids,activeMap.get(choice.rowId),planFormation));
+   const max=Math.min(option.max,sections.some(C.isBarSection)?barLimit:120,C.partyLimit(board,config,ids,null,planFormation,barLimit));if(people>max)continue;
+   const choices=serverChoices.filter(choice=>people<=C.partyLimit(board,config,ids,activeMap.get(choice.rowId),planFormation,barLimit));
    const inactiveTables=ids.filter(inactive).map(id=>{const row=C.list(board.rows).find(r=>r.id===board.assignments?.[id]);return {table:id,reason:!currentTables.has(id)?'OTHER FORMATION':row?.cut?'CUT SECTION':'UNASSIGNED SECTION'};});
    candidates.push({tables:[...ids],min:Math.min(option.min,max),max,booth:ids.length===1&&booths.includes(ids[0]),seatingType:ids.length>1?'COMBINED TABLES':booths.includes(ids[0])?'BOOTH':/^bar\s*\d+$/i.test(ids[0])?'BAR STOOL':'TABLE',inactive:true,inactiveTables,planFormation,formationLabel:config.formationNames?.[planFormation]||planFormation,section:[...new Set(sections)].join(' / '),crossSection,area:areaRank(ids),serverChoices:choices,server:'Choose an active server',rowId:'',servers:[]});
    break; // One physical group, not a duplicate card for each saved formation.

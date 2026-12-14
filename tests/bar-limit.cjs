@@ -1,14 +1,15 @@
 const test=require('node:test'),assert=require('node:assert/strict');
 const C=require('../dist/core.js'),P=require('../dist/party-recommendations.js'),Q=require('../dist/reservation-quota.js');
 const at=Date.parse('2026-11-18T20:00:00Z');let seq=0;
-function fixture(){
+function fixture(shift='PM',now=at){
  const form={'1':['L5','L6'],'2':['B2'],BAR:['H2','H3','H4','M1','M2','Bar 1']};
  const config={tables:Object.values(form).flat().map(id=>({id})),formations:{test:form,backup:{'1':['L5','L6','H4'],BAR:['H2','H3','M1','M2','Bar 1']}}};
- const state=C.initial(config,at);state.shifts.PM={formation:'test',rows:Object.keys(form).map(section=>({id:section,section,server:'Server '+section,entries:[],barAuto:true})),assignments:Object.fromEntries(Object.entries(form).flatMap(([section,ids])=>ids.map(id=>[id,section])))};
- return {state,config,shift:'PM',now:at,people:6};
+ const state=C.initial(config,now);state.shifts[shift]={formation:'test',rows:Object.keys(form).map(section=>({id:section,section,server:'Server '+section,entries:[],barAuto:true})),assignments:Object.fromEntries(Object.entries(form).flatMap(([section,ids])=>ids.map(id=>[id,section])))};
+ return {state,config,shift,now,people:6};
 }
 const command=(type,values={})=>({id:'bar_limit_'+(++seq),type,at,day:C.dayAt(at),shift:'PM',...values});
-const seat=(f,values={})=>C.reduce(f.state,command('SEAT',{table:'H2',rowId:'BAR',people:5,...values}),f.config);
+const operation=(f,type,values)=>C.reduce(f.state,command(type,{at:f.now,day:f.state.day,shift:f.shift,...values}),f.config);
+const seat=(f,values={})=>operation(f,'SEAT',{table:'H2',rowId:'BAR',people:5,...values});
 test('manual seating and ACCEPT cannot seat six in BAR, even with a different server selected',()=>{
  const f=fixture(),before=JSON.stringify(f.state);
  for(const rowId of ['BAR','1'])assert.throws(()=>seat(f,{people:6,rowId}),/BAR.*maximum of 5/);
@@ -53,4 +54,66 @@ test('reservation intake accepts six guests with BAR-only staffing without seati
  const f=fixture();f.config.formations.test={BAR:['H2','H3','H4','M1','M2','Bar 1']};f.state.shifts.PM.assignments=Object.fromEntries(f.config.formations.test.BAR.map(id=>[id,'BAR']));
  const before=JSON.stringify(f.state);for(const date of ['2026-11-18','2026-11-19']){const result=Q.assess({config:f.config,live:f.state,date,time:'18:00',people:6,now:at});assert.equal(result.available,true);}assert.equal(JSON.stringify(f.state),before);assert.throws(()=>seat(f,{people:6}),/BAR.*maximum of 5/);
  f.config.formations.test['1']=['L5'];f.state.shifts.PM.assignments.L5='1';assert.equal(Q.assess({config:f.config,live:f.state,date:'2026-11-18',time:'18:00',people:6,now:at}).available,true);
+});
+
+test('the manual BAR party limit follows the selected shift and Chicago operating weekday',()=>{
+ const monday=Date.parse('2026-11-16T18:00:00Z');
+ for(let weekday=0;weekday<7;weekday++){
+  for(const shift of ['AM','PM']){
+   const f=fixture(shift,monday+weekday*86400000);
+   const label=f.state.day+' '+shift;
+   if(shift==='AM'&&weekday<5){
+    const state=seat(f,{people:120});
+    assert.equal(C.partyFor(state,'H2').people,120,label);
+    assert.throws(()=>seat(f,{people:121}),/1–120/,label);
+   }else{
+    assert.equal(C.partyFor(seat(f),'H2').people,5,label);
+    assert.throws(()=>seat(f,{people:6}),/BAR.*maximum of 5/,label);
+   }
+  }
+ }
+ const friday=fixture('AM',Date.parse('2026-11-21T09:59:00Z'));
+ assert.equal(friday.state.day,'2026-11-20');
+ assert.equal(C.partyFor(seat(friday,{people:6}),'H2').people,6);
+ const saturday=fixture('AM',Date.parse('2026-11-21T10:00:00Z'));
+ assert.equal(saturday.state.day,'2026-11-21');
+ assert.throws(()=>seat(saturday,{people:6}),/BAR.*maximum of 5/);
+ assert.throws(()=>seat(saturday,{people:6,day:friday.state.day}),err=>err.code==='DAY_CHANGED');
+});
+
+test('weekday AM BAR seating, edits, moves and restoration use the shift of the affected party',()=>{
+ const f=fixture('AM');
+ f.state.shifts.PM=C.copy(f.state.shifts.AM);
+ f.state=seat(f,{people:6});
+ f.state=operation(f,'PEOPLE',{shift:'PM',table:'H2',people:8});
+ f.state=operation(f,'SECONDARY',{shift:'PM',table:'H2',secondary:['M1']});
+ assert.equal(C.partyFor(f.state,'M1').people,8);
+ f.state=operation(f,'MOVE',{table:'H2',target:'H3',rowId:'BAR',secondary:['M2']});
+ const id=C.partyFor(f.state,'H3').id;
+ assert.deepEqual(C.members(C.partyFor(f.state,'M2')),['H3','M2']);
+ const before=C.copy(f.state);
+ assert.throws(()=>operation(f,'MOVE',{shift:'PM',table:'H3',target:'H2',rowId:'BAR'}),/BAR.*maximum of 5/);
+ assert.deepEqual(f.state,before);
+ f.state=operation(f,'STATUS',{table:'H3',status:'ready'});
+ f.state=operation(f,'RESTORE_READY',{entryId:id,rowId:'BAR'});
+ assert.equal(C.partyFor(f.state,'M2').people,8);
+ f.state=operation(f,'DELETE',{id:'deleteWeekdayBar',table:'H3'});
+ f.state=operation(f,'UNDO',{shift:'PM',undoId:'deleteWeekdayBar'});
+ assert.equal(C.partyFor(f.state,'M2').shift,'AM');
+ assert.equal(C.partyFor(f.state,'M2').people,8);
+});
+
+test('weekday AM recommendations lift the BAR cap for active and overflow tables but keep physical capacity',()=>{
+ const f=fixture('AM');
+ const candidates=people=>P.search({...f,people}).candidates;
+ const booth=candidates(6).find(c=>c.tables.join()==='H2'&&c.rowId==='BAR');
+ assert.equal(booth?.max,6);
+ assert.ok(!candidates(7).some(c=>c.tables.join()==='H2'));
+ const merged=candidates(10).find(c=>c.tables.join('+')==='M1+M2'&&c.rowId==='BAR');
+ assert.equal(merged?.max,10);
+ assert.equal(candidates(1).find(c=>c.tables.join()==='Bar 1')?.max,1);
+ assert.ok(!candidates(2).some(c=>c.tables.includes('Bar 1')));
+ delete f.state.shifts.AM.assignments.H2;
+ const overflow=candidates(6).find(c=>c.inactive&&c.tables.join()==='H2');
+ assert.ok(overflow?.serverChoices.some(c=>c.rowId==='BAR'));
 });
