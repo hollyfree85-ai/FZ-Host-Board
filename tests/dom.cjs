@@ -797,7 +797,7 @@ test('History Log filters yesterday’s joined R2/R3 seating for Owner and expor
  }finally{await pause(30);p.dom.window.close();}
 });
 
-test('PM shift start on two Board tablets waits for acknowledgement, deduplicates, then allows a deliberate replay',async()=>{
+test('PM shift start on two Floor tablets waits for acknowledgement, deduplicates, then allows a deliberate replay',async()=>{
  const shared=fixture(),a=await page(shared),b=await page(shared);
  try{
   const [da,db]=[a,b].map(p=>p.w.document);
@@ -810,6 +810,12 @@ test('PM shift start on two Board tablets waits for acknowledgement, deduplicate
   assert.equal(da.getElementById('shift').value,'AM');
   assert.equal(db.getElementById('shift').value,'PM');
   assert.equal(shared.data.app.live.pmShiftStart,undefined,'entering a role or selecting a shift must be silent');
+  for(const d of [da,db]){
+   d.querySelector('[data-pane="floor"]').click();
+   assert.ok(d.querySelector('#floor.active #startPmShift'));
+   assert.ok(d.querySelector('#floor.active #closingShift'));
+   assert.equal(d.querySelector('#board #startPmShift'),null);
+  }
   const buttonA=da.getElementById('startPmShift'),buttonB=db.getElementById('startPmShift');
   for(const button of [buttonA,buttonB]){
    assert.ok(button);
@@ -870,4 +876,40 @@ test('PM announcements are not reissued from a disconnected click, lost acknowle
   assert.equal(p.shared.data.app.live.pmShiftStart.id,cmd.id);
   assert.equal(p.shared.commits.length,commits);
  }finally{await pause(40);p.dom.window.close();}
+});
+
+test('Closing Shift on Floor announces only after a live host press, coalesces and leaves operational records intact',async()=>{
+ const shared=fixture(),a=await page(shared),b=await page(shared);
+ try{
+  const hosts=[a,b],d=a.w.document;
+  const button=p=>p.w.document.querySelector('#floor #closingShift');
+  assert.ok(button(a).disabled,'role gate');
+  for(const p of hosts){
+   p.w.document.querySelector('[data-entry-role="Front Host"]').click();
+   p.w.document.querySelector('[data-pane="floor"]').click();
+  }
+  d.getElementById('shiftBadge').click();
+  assert.equal(d.getElementById('shift').value,'AM');
+  const conn=a.w.FZHostApp.connection;
+  conn.connected=false;conn.status();button(a).click();
+  assert.equal(shared.data.app.live.closingShift,undefined);
+  conn.connected=true;conn.status();
+  const before=clone(shared.data.app.live);
+  shared.setDelay(30);button(a).click();button(b).click();
+  await waitFor(()=>!conn.busy&&!b.w.FZHostApp.connection.busy&&shared.data.app.live.closingShift,'closing announcement committed');
+  const live=shared.data.app.live;
+  assert.deepEqual(live.closingShift,live.serverScreen.closingShift);
+  assert.equal(live.closingShift.at,NOW);
+  assert.equal(live.closingShift.day,C.dayAt(NOW));
+  assert.equal(d.getElementById('shift').value,'AM');
+  assert.ok(button(a).disabled&&button(b).disabled);
+  assert.equal(d.getElementById('startPmShift').disabled,false,'separate cooldowns');
+  for(const k of ['parties','tables','shifts','tableHistory','pmShiftStart'])assert.deepEqual(live[k],before[k],k);
+  const cmd=conn.command('CLOSING_SHIFT');
+  a.w.localStorage.setItem(conn.pendingKey,JSON.stringify(cmd));
+  const n=shared.commits.length;
+  await conn.recoverPending();
+  assert.equal(shared.commits.length,n,'no offline replay');
+  assert.deepEqual(a.errors,[]);assert.deepEqual(b.errors,[]);
+ }finally{await pause(30);a.dom.window.close();b.dom.window.close();}
 });

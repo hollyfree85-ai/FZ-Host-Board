@@ -71,3 +71,21 @@ test('expired and non-PM requests cannot announce',()=>{
  assert.throws(()=>C.reduce(initial,press('rollover',beforeRollover),config,beforeRollover+15000));
  assert.equal(initial.pmShiftStart,undefined);
 });
+
+test('closing has an independent replay window, expires, and survives rebuilding the TV projection',()=>{
+ const pressClosing=(id,ms)=>command('CLOSING_SHIFT',id,now+ms,{shift:'AM'});
+ const started=C.reduce(board(),press('start'),config);
+ const closed=C.reduce(started,pressClosing('closing',5),config);
+ assert.deepEqual(closed.pmShiftStart,started.pmShiftStart);
+ assert.deepEqual(closed.serverScreen.closingShift,event('closing',now+5));
+ const staleProjection=C.copy(closed);
+ delete staleProjection.serverScreen.closingShift;
+ const duplicate=C.reduce(staleProjection,pressClosing('duplicate',20006),config);
+ assert.deepEqual(duplicate.serverScreen.closingShift,closed.closingShift);
+ const replay=C.reduce(duplicate,pressClosing('replay',25005),config);
+ assert.deepEqual(replay.closingShift,event('replay',now+25005));
+ const expired=C.reduce(replay,command('SCREEN_INIT','project',now+205005),config);
+ assert.equal(expired.serverScreen.closingShift,undefined);
+ assert.equal(expired.closingShift,undefined);
+ assert.throws(()=>C.reduce(started,pressClosing('stale',0),config,now+30000),e=>e.code==='EXPIRED');
+});

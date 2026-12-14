@@ -279,6 +279,10 @@ function resetBoardDay(board,cmd,now=cmd.at){
 }
 // The server screen reads only this limited projection. Keep it in the seating transaction.
 const pmStartCooldown=20000;
+const shiftAnnouncements=Object.freeze({
+ PM_SHIFT_START:{key:'pmShiftStart',label:'Start PM Shift',cooldown:pmStartCooldown},
+ CLOSING_SHIFT:{key:'closingShift',label:'Closing Shift',cooldown:25000}
+});
 function syncServerScreen(s,cmd,now){
  const previous=s.serverScreen?.parties||{}, parties={};
  for(const p of Object.values(s.parties)){
@@ -337,10 +341,12 @@ function syncServerScreen(s,cmd,now){
  s.tvMessagePins=Array.from(latest.values());
  s.serverScreen={day:s.day,parties,cardVersion:1,cutSchedule:{version:1,items:cuts}};
  // Keep the authoritative marker outside the projection: older Host tablets rebuild serverScreen.
- const pm=s.pmShiftStart;
- if(pm?.day===s.day&&typeof pm.id==='string'&&Number.isFinite(pm.at)&&pm.at<=now+5000&&now-pm.at<180000){
-  s.serverScreen.pmShiftStart={id:pm.id,at:pm.at,day:pm.day};
- }else delete s.pmShiftStart;
+ for(const {key} of Object.values(shiftAnnouncements)){
+  const event=s[key];
+  if(event?.day===s.day&&typeof event.id==='string'&&Number.isFinite(event.at)&&event.at<=now+5000&&now-event.at<180000){
+   s.serverScreen[key]={id:event.id,at:event.at,day:event.day};
+  }else delete s[key];
+ }
 }
 function reduce(raw,cmd,config,now=cmd.at){let s=normalize(raw,config);if(!cmd.id||!cmd.type||!Number.isFinite(cmd.at))fail('Invalid command.');if(s.receipts[cmd.id]||s.tableHistory?.[cmd.id])return s;if(now-cmd.at>120000&&cmd.type!=='DAILY_RESET')fail('This operation is too old. Reopen the table.','EXPIRED');
  const tableLog=s.tableHistory||{},tableBefore=tableHistoryBefore(s,cmd),tableRestore=cmd.type==='UNDO'?tableHistoryParty(s,s.undo[cmd.undoId]?.party):null;
@@ -355,12 +361,14 @@ function reduce(raw,cmd,config,now=cmd.at){let s=normalize(raw,config);if(!cmd.i
  case 'WAIT_STATUS':{const r=s.waiting?.[cmd.waitId];if(!r)fail('This guest was already removed.','CONFLICT');if(typeof cmd.done!=='boolean')fail('Choose Done or Undone.');r.done=cmd.done;break;}
  case 'WAIT_REMOVE':{s.waiting=s.waiting||{};if(!s.waiting[cmd.waitId])fail('This guest was already removed.','CONFLICT');delete s.waiting[cmd.waitId];break;}
  case 'SCREEN_INIT':break;
- case 'PM_SHIFT_START':{
-  if(cmd.shift!=='PM')fail('Start the PM shift from a live host device.');
-  if(cmd.at>now+5000||now-cmd.at>=30000||dayAt(now)!==s.day)fail('The PM announcement expired. Press Start PM Shift again.','EXPIRED');
-  const prior=s.pmShiftStart;
-  if(prior?.day!==s.day||!Number.isFinite(prior.at)||prior.at>now+5000||cmd.at>=prior.at+pmStartCooldown){
-   s.pmShiftStart={id:cmd.id,at:cmd.at,day:s.day};
+ case 'PM_SHIFT_START':
+ case 'CLOSING_SHIFT':{
+  const {key,label,cooldown}=shiftAnnouncements[cmd.type];
+  if(cmd.type==='PM_SHIFT_START'&&cmd.shift!=='PM')fail('Start the PM shift from a live host device.');
+  if(cmd.at>now+5000||now-cmd.at>=30000||dayAt(now)!==s.day)fail('The announcement expired. Press '+label+' again.','EXPIRED');
+  const prior=s[key];
+  if(prior?.day!==s.day||!Number.isFinite(prior.at)||prior.at>now+5000||cmd.at>=prior.at+cooldown){
+   s[key]={id:cmd.id,at:cmd.at,day:s.day};
   }
   break;
  }
@@ -500,7 +508,7 @@ function reduce(raw,cmd,config,now=cmd.at){let s=normalize(raw,config);if(!cmd.i
  const tableChanges=tableHistoryChanges(tableBefore,s,cmd,tableRestore);if(tableChanges.length)s.tableHistory[cmd.id]={day:s.day,at:cmd.at,sequence:Object.keys(s.tableHistory).length+1,changes:tableChanges};
  s.revision=(s.revision||0)+1;s.updatedAt=cmd.at;s.receipts[cmd.id]={type:cmd.type,at:cmd.at};for(const id of Object.keys(s.receipts).sort((a,z)=>s.receipts[z].at-s.receipts[a].at).slice(80))delete s.receipts[id];for(const board of Object.values(s.shifts))syncSectionAssignments(board,config);syncServerScreen(s,cmd,now);return validate(s);
 }
-return {pmStartCooldown,shiftFormation,openSectionOptions,startingTurns,rotationTurns,rowHasSection,sharedSections,fixedSection,tableRows,tableSectionLabel,syncSectionAssignments,sectionFor,isBarSection,barPartyLimit,partyLimit,checkPartyLimit,tableHistoryRows,historyRows,historyStart,historyDayCount,resetBoardDay,reservationUndoExpiry,reservationUndoAvailable,reservationUndoExpired,cutTimeLabel,cutTimeAt,scheduledCuts,placeSectionLabels,copy,list,canonical,staffName,uid,dayAt,reservationTime,reservationDue,initial,normalize,rowOf,autoSkip,slots,sectionOrder,rotationRows,boardTableCount,boardRotationRows,nextBoardRow,recoveryMs,latestSeating,deferredTurn,partyFor,members,risk,reduce,validate};
+return {shiftAnnouncements,pmStartCooldown,shiftFormation,openSectionOptions,startingTurns,rotationTurns,rowHasSection,sharedSections,fixedSection,tableRows,tableSectionLabel,syncSectionAssignments,sectionFor,isBarSection,barPartyLimit,partyLimit,checkPartyLimit,tableHistoryRows,historyRows,historyStart,historyDayCount,resetBoardDay,reservationUndoExpiry,reservationUndoAvailable,reservationUndoExpired,cutTimeLabel,cutTimeAt,scheduledCuts,placeSectionLabels,copy,list,canonical,staffName,uid,dayAt,reservationTime,reservationDue,initial,normalize,rowOf,autoSkip,slots,sectionOrder,rotationRows,boardTableCount,boardRotationRows,nextBoardRow,recoveryMs,latestSeating,deferredTurn,partyFor,members,risk,reduce,validate};
 });
 
 
