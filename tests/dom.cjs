@@ -913,3 +913,38 @@ test('Closing Shift on Floor announces only after a live host press, coalesces a
   assert.deepEqual(a.errors,[]);assert.deepEqual(b.errors,[]);
  }finally{await pause(30);a.dom.window.close();b.dom.window.close();}
 });
+
+test('saving a new server on the same A3 updates Next in Rotation on both tablets and the Floor mirror',async()=>{
+ const shared=fixture(),app=shared.data.app,board=app.live.shifts.PM;
+ board.rows=['Ukie','Megan','Brandi','Angela'].map((server,i)=>({
+  id:server,server,section:String(i+1),cut:false,barAuto:true,
+  entries:i?[{id:'prev_'+i,kind:'party',primary:'A1',people:2,at:NOW-3600000}]:[]
+ }));
+ board.assignments={A3:'Angela',A1:'Ukie'};
+ app.live=C.reduce(app.live,{type:'SEAT',id:'party_a3',shift:'PM',at:NOW,day:app.live.day,table:'A3',rowId:'Angela',people:2},app.config);
+ const host=await page(shared),second=await page(shared);
+ try{
+  const d=host.w.document;
+  const names=doc=>Array.from(doc.querySelectorAll('#floorRotationOrder strong'),e=>e.textContent);
+  d.querySelector('[data-entry-role="Front Host"]').click();
+  d.querySelector('[data-pane="floor"]').click();
+  assert.deepEqual(names(d),['Ukie','Megan','Brandi','Angela']);
+  d.querySelector('[data-table="A3"]').click();
+  d.getElementById('moveAction').click();
+  assert.equal(d.getElementById('newPrimary').value,'A3');
+  d.getElementById('newServer').value='Ukie';
+  d.getElementById('savePartyEdit').click();
+  await waitFor(()=>second.w.FZHostApp.state.parties.party_a3.rowId==='Ukie'&&!host.w.FZHostApp.connection.busy,'A3 transferred');
+  const expected=['Angela','Megan','Brandi','Ukie'];
+  for(const tab of [host,second]){
+   const doc=tab.w.document;
+   assert.deepEqual(names(doc),expected);
+   assert.equal(doc.getElementById('nextName').textContent,'Angela');
+   assert.equal(doc.querySelector('.board-row.next .row-meta strong').textContent,'Angela');
+   assert.deepEqual(tab.errors,[]);
+  }
+  await waitFor(()=>app.floorRotation?.cards?.[0].name==='Angela','new Floor order published');
+  assert.deepEqual(app.floorRotation.cards.map(card=>card.name),expected);
+  assert.deepEqual(app.floorRotation.cards.map(card=>card.tableCount),[1,1,1,1]);
+ }finally{await pause(30);host.dom.window.close();second.dom.window.close();}
+});

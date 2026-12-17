@@ -110,7 +110,24 @@ function rotationTurns(row){return slots(row)+startingTurns(row);}
 function eligibleRotationRows(board){return list(board?.rows).filter(r=>!r.cut&&slots(r)<60);}
 function boardTableCount(row){return list(row.entries).filter(entry=>entry.kind==='party').length;}
 function boardRotationRows(board){
- return eligibleRotationRows(board).sort((a,b)=>rotationTurns(a)-rotationTurns(b)||sectionOrder(a,b));
+ // Only Next in Rotation uses these ties. The party itself already moved
+ // between rows, including its actual guest slots and any BAR auto skips.
+ const rows=eligibleRotationRows(board);
+ const ranks=new Map(rows.map(row=>[row.id,{row,turns:rotationTurns(row),tie:0}]));
+ function mark(id,server,turns,tie){
+  const rank=ranks.get(id);
+  if(rank&&rank.row.server===server&&rank.turns===turns&&Math.abs(tie)>Math.abs(rank.tie))rank.tie=tie;
+ }
+ for(const row of list(board?.rows))for(const entry of list(row.entries)){
+  const move=entry.rotationTransfer;
+  if(!move?.from||!Number.isSafeInteger(move.order))continue;
+  mark(move.from.id,move.from.server,move.from.turns,-move.order);
+  mark(row.id,move.toServer,move.toTurns,move.order);
+ }
+ return rows.sort((a,b)=>{
+  const x=ranks.get(a.id),y=ranks.get(b.id);
+  return x.turns-y.turns||x.tie-y.tie||sectionOrder(a,b);
+ });
 }
 function nextBoardRow(board){return boardRotationRows(board)[0]||null;}
 function rotationRows(board){return eligibleRotationRows(board).sort((a,b)=>rotationTurns(a)-rotationTurns(b)||(a.arrivalOrder||0)-(b.arrivalOrder||0)||sectionOrder(a,b));}
@@ -479,7 +496,36 @@ function reduce(raw,cmd,config,now=cmd.at){let s=normalize(raw,config);if(!cmd.i
  case 'UNDO':{const u=s.undo[cmd.undoId];if(!u)fail('This Delete was already restored or cleared.','CONFLICT');const p=copy(u.party);p.version=(p.version||1)+1;const r=rowOf(s,p.shift,p.rowId);if(!u.boardOnly){available(s,members(p));checkSeatingLimit(p.shift,members(p),p.people,r);}if(r.entries.some(e=>e.id===p.id))fail('Party is already on the Board.');const physical=r.entries.filter(e=>e.kind!=='auto');physical.splice(Math.min(u.index,physical.length),0,copy(u.entry));r.entries=physical;autoSkip(r,p.shift);checkSpace(r);if(!u.boardOnly)occupy(s,p);delete s.undo[cmd.undoId];break;}
  case 'PEOPLE':{const p=active(s,cmd),r=rowOf(s,p.shift,p.rowId);const people=countPeople(cmd.people);checkSeatingLimit(p.shift,members(p),people,r);p.version=(p.version||1)+1;p.people=people;r.entries.find(e=>e.id===p.id).people=p.people;checkSpace(r);break;}
  case 'SECONDARY':{const p=active(s,cmd),ids=list(cmd.secondary);available(s,[p.primary,...ids],p.id);checkSeatingLimit(p.shift,[p.primary,...ids],p.people,rowOf(s,p.shift,p.rowId));const old=members(p);p.version=(p.version||1)+1;p.secondary=ids;old.filter(id=>!members(p).includes(id)).forEach(id=>s.tables[id]={status:'ready'});occupy(s,p);rowOf(s,p.shift,p.rowId).entries.find(e=>e.id===p.id).secondary=ids;break;}
- case 'MOVE':{const p=active(s,cmd),old=copy(p),r=rowOf(s,p.shift,p.rowId),target=rowOf(s,sh,cmd.rowId||p.rowId);if(target.cut)fail('Target employee is CUT.');const primary=cmd.target||p.primary,secondary=list(cmd.secondary);available(s,[primary,...secondary],p.id);checkSeatingLimit(sh,[primary,...secondary],p.people,target);const oldIndex=r.entries.findIndex(e=>e.id===p.id),entry=r.entries[oldIndex];if(!entry)fail('Party is missing from Board.');r.entries=r.entries.filter(e=>e.id!==p.id);autoSkip(r,p.shift);p.version=(p.version||1)+1;p.primary=primary;p.secondary=secondary;p.rowId=target.id;p.shift=sh;if(target===r)target.entries.splice(Math.min(oldIndex,target.entries.length),0,{...entry,primary,secondary});else target.entries.push({...entry,primary,secondary});autoSkip(target,sh);checkSpace(target);release(s,old);occupy(s,p);break;}
+ case 'MOVE':{
+  const p=active(s,cmd),old=copy(p),r=rowOf(s,p.shift,p.rowId),target=rowOf(s,sh,cmd.rowId||p.rowId);
+  if(target.cut)fail('Target employee is CUT.');
+  const primary=cmd.target||p.primary,secondary=list(cmd.secondary);
+  available(s,[primary,...secondary],p.id);
+  checkSeatingLimit(sh,[primary,...secondary],p.people,target);
+  const oldIndex=r.entries.findIndex(e=>e.id===p.id),entry=r.entries[oldIndex];
+  if(!entry)fail('Party is missing from Board.');
+  const prior=entry.rotationTransfer;
+  const redirect=prior&&prior.toServer===r.server&&prior.toTurns===rotationTurns(r);
+  r.entries=r.entries.filter(e=>e.id!==p.id);
+  autoSkip(r,p.shift);
+  p.version=(p.version||1)+1;p.primary=primary;p.secondary=secondary;p.rowId=target.id;p.shift=sh;
+  const moved={...entry,primary,secondary};
+  if(target===r)target.entries.splice(Math.min(oldIndex,target.entries.length),0,moved);
+  else target.entries.push(moved);
+  autoSkip(target,sh);
+  checkSpace(target);
+  if(target!==r){
+   // Keep the tie with this entry so DELETE and UNDO also remove and
+   // restore it. An immediate A -> B -> C leaves B out. After B takes
+   // another turn, handing off this party is a new transfer from B.
+   const from=redirect?prior.from:{id:r.id,server:r.server,turns:rotationTurns(r)};
+   delete moved.rotationTransfer;
+   if(old.shift===sh&&r.server!==target.server&&from.id!==target.id){
+    moved.rotationTransfer={from,toServer:target.server,toTurns:rotationTurns(target),order:(s.revision||0)+1};
+   }
+  }
+  release(s,old);occupy(s,p);break;
+ }
  case 'ASSIGNMENTS':{if(cmd.expectedFormation&&b.formation!==cmd.expectedFormation)fail('Formation changed. Reopen the table map.','CONFLICT');const mapping=copy(cmd.mapping||{});
   for(const [table,id]of Object.entries(mapping)){if(!s.tables[table])fail('Unknown table '+table);rowOf(s,sh,id);}
   for(const ids of Object.values(b.addedSections||{}))for(const table of list(ids)){
