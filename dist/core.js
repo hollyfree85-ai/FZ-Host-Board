@@ -220,11 +220,18 @@ function placeSectionLabels(width,height,tables,groups,extras=[]){
  const obstacles=tables.map(t=>{const angle=(t.r||0)*Math.PI/180,w=width*t.w/100,h=height*Math.max(5,t.h)/100,rw=Math.abs(w*Math.cos(angle))+Math.abs(h*Math.sin(angle)),rh=Math.abs(w*Math.sin(angle))+Math.abs(h*Math.cos(angle));return {x:width*t.x/100-rw/2,y:height*Math.min(t.y,94)/100-rh/2,w:rw,h:rh};}).concat(extras);
  const overlap=(a,b)=>a.x<b.x+b.w+gap&&a.x+a.w+gap>b.x&&a.y<b.y+b.h+gap&&a.y+a.h+gap>b.y;
  // Plan all tablet callouts together so late sections cannot be squeezed into tiny cards.
- if(width>=800&&height>=400){
+ if(width>=700&&height>=205){
+ // Once the toolbar and navigation have taken their space, use smaller
+ // labels on short maps before falling back to individual placement.
+ const sizes=width>=800&&height>=400?[[200,76],[184,72],[168,68],[152,68],[136,68],[120,68]]:[];
+ sizes.push([120,52],[104,46],[96,42],[84,38],[72,34],[66,32],[68,28],[60,24]);
  const anchors=groups.map(g=>{const own=tables.filter(t=>g.tables.includes(t.id));return own.length?{x:own.reduce((n,t)=>n+t.x,0)/own.length*width/100,y:own.reduce((n,t)=>n+Math.min(t.y,94),0)/own.length*height/100}:null;});
- for(const [cw,ch]of [[200,76],[184,72],[168,68],[152,68],[136,68],[120,68]]){
+ for(const [cw,ch]of sizes){
  const options=anchors.map(anchor=>{if(!anchor)return [];const xs=new Set([gap,width-cw-gap,Math.max(gap,Math.min(width-cw-gap,anchor.x-cw/2))]),ys=new Set([gap,height-ch-gap,Math.max(gap,Math.min(height-ch-gap,anchor.y-ch/2))]);for(const o of obstacles){xs.add(o.x-cw-gap);xs.add(o.x+o.w+gap);ys.add(o.y-ch-gap);ys.add(o.y+o.h+gap);}for(let y=gap;y+ch<=height-gap;y+=ch/2)ys.add(y);for(let x=gap;x+cw<=width-gap;x+=cw/2)xs.add(x);const choices=[];for(const x of xs){if(x<gap||x+cw>width-gap)continue;for(const y of ys){if(y<gap||y+ch>height-gap)continue;const d=Math.hypot((x+cw/2-anchor.x)/width,(y+ch/2-anchor.y)/height);if(d>.3)continue;const rect={x,y,w:cw,h:ch,anchor};if(!obstacles.some(o=>overlap(rect,o)))choices.push({...rect,d});}}return choices.sort((a,b)=>a.d-b.d).slice(0,90);});
- const placed=groups.map(()=>null);let budget=12000;const search=(remaining)=>{if(!remaining.length)return true;if(--budget<0)return false;let chosen=null,valid=null;for(const i of remaining){const candidates=options[i].filter(p=>!placed.some(q=>q&&overlap(p,q)));if(!candidates.length)return false;if(!valid||candidates.length<valid.length){chosen=i;valid=candidates;}}for(const p of valid){placed[chosen]=p;if(search(remaining.filter(i=>i!==chosen)))return true;placed[chosen]=null;}return false;};
+ // Short windows can try several compact sizes. Limit retries at each size.
+ const placed=groups.map(()=>null);
+ let budget=ch<68?400:12000;
+ const search=(remaining)=>{if(!remaining.length)return true;if(--budget<0)return false;let chosen=null,valid=null;for(const i of remaining){const candidates=options[i].filter(p=>!placed.some(q=>q&&overlap(p,q)));if(!candidates.length)return false;if(!valid||candidates.length<valid.length){chosen=i;valid=candidates;}}for(const p of valid){placed[chosen]=p;if(search(remaining.filter(i=>i!==chosen)))return true;placed[chosen]=null;}return false;};
  if(search(groups.map((_,i)=>i)))return placed;
  }
  }

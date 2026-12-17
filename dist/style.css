@@ -305,15 +305,35 @@ nav{grid-template-columns:repeat(5,minmax(0,1fr))}nav button{min-width:0;padding
  .floor-zoom-controls small{font-size:13px;line-height:1.25;max-width:150px;margin-left:4px}
 }
 
-/* Mid-size landscape windows, including Samsung tablets in desktop mode. */
-@media (min-width:741px) and (max-width:1600px) and (min-height:501px) and (orientation:landscape){
- .floor-controls{grid-template-columns:fit-content(12rem) minmax(0,1fr);gap:.5rem;padding-bottom:4px}
- .floor-queue ol:has(>li:nth-child(6):last-child){grid-template-columns:repeat(3,minmax(0,1fr))}
- .floor-queue li strong{font-size:clamp(1.3125rem,1.85vw,1.625rem)}
- #floor .floor-layout{display:block!important;overflow:auto!important}
- #floor .floor-map-canvas{min-height:450px}
-}
+/* Tablet Floor shares the available height with the status bar and navigation.
+   Keep both rows of shortcuts beside the rotation. The map flexes below them. */
 @media (min-width:741px) and (max-width:1600px) and (min-height:501px), (any-pointer:coarse) and (min-width:1601px) and (min-height:501px){
+ .floor-formation{
+  position:absolute;top:calc(14px + env(safe-area-inset-top));left:168px;
+  max-width:calc(50% - 218px);font-size:13px;
+ }
+ .floor-controls{
+  grid-template-columns:clamp(272px,24vw,344px) minmax(0,1fr);
+  gap:12px;padding:calc(51px + env(safe-area-inset-top)) 10px 3px;
+ }
+ .floor-controls>.floor-shortcuts,.floor-shift-actions{gap:5px}
+ .floor-controls>.floor-shortcuts button{
+  flex:1 1 0;min-width:0;height:auto;min-height:clamp(36px,5.5vh,44px);
+  padding:3px 4px;line-height:1.1;font-size:clamp(10px,.88vw,13px);
+ }
+ .floor-controls .floor-shift-actions button{font-size:clamp(13px,1.1vw,16px)}
+ .floor-queue h2{font-size:clamp(16px,1.4vw,21px);margin-bottom:3px}
+ .floor-queue ol{gap:4px}
+ .floor-queue li{padding:3px 5px;line-height:1.05}
+ .floor-queue li strong{font-size:clamp(15px,1.5vw,23px)}
+ .floor-rank,.floor-section{font-size:clamp(12px,1.08vw,17px)}
+ .floor-queue ol:has(>li:nth-child(6):last-child){grid-template-columns:repeat(3,minmax(0,1fr))}
+ /* A short confirmation should never intercept the bottom row of tables. */
+ body:has(#floor.active)>#toast{
+  bottom:var(--nav-height);width:100%;max-width:none;min-height:29px;
+  border-radius:0;text-align:center;padding:5px 12px;pointer-events:none;
+ }
+ #floor .floor-layout{padding:3px 5px}
  #floor .map{--tablet-floor:1}
  #floor .map .table small:empty{display:none}
  #floor #sectionLabels .section-marker[hidden]{display:none!important}
@@ -322,10 +342,22 @@ nav{grid-template-columns:repeat(5,minmax(0,1fr))}nav button{min-width:0;padding
   min-height:0!important;height:100%!important;transform:none;box-sizing:border-box!important;
   align-self:center!important;overflow:hidden!important;
  }
- #floor #sectionLabels .section-number{font-size:var(--classic-section)!important}
+ #floor #sectionLabels .section-number,
+ #floor #sectionLabels .bar-marker .section-number{font-size:var(--classic-section)!important;border-width:1px!important}
  #floor #sectionLabels .section-server{font-size:var(--tablet-name)!important}
 }
-@media (min-width:1100px) and (max-width:1600px) and (min-height:501px) and (orientation:landscape), (any-pointer:coarse) and (min-width:1601px) and (orientation:landscape){
+@media (min-width:741px) and (max-width:1050px) and (min-height:501px){
+ /* Two predictable lines per card even with ten servers on a narrow tablet. */
+ .floor-queue ol:has(>li:nth-child(4)) li{
+  display:grid;grid-template-columns:auto auto;justify-content:center;column-gap:4px;padding:2px;
+ }
+ .floor-queue ol:has(>li:nth-child(4)) li strong{
+  grid-column:1/-1;grid-row:2;text-align:center;font-size:clamp(14px,1.65vw,17px);
+ }
+ .floor-rank{text-align:right}
+ .floor-section{text-align:left}
+}
+@media (min-width:1200px) and (max-width:1600px) and (min-height:501px) and (orientation:landscape), (any-pointer:coarse) and (min-width:1601px) and (orientation:landscape){
  .floor-queue ol:has(>li:nth-child(6):last-child){grid-template-columns:repeat(6,minmax(0,1fr))}
 }
 
