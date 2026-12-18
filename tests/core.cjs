@@ -81,14 +81,48 @@ test('the same reservation cannot create a second seated party even on different
  let s=setup();s=C.reduce(s,cmd('SEAT',{table:'B2',secondary:[],people:3,rowId:'aj',reservationId:'res_test'}),config);assert.throws(()=>C.reduce(s,cmd('SEAT',{table:'B3',secondary:[],people:3,rowId:'aj',reservationId:'res_test'}),config),/already seated/);
 });
 
-test('an ordinary skip on an old added section still counts beyond its starting position',()=>{
- const row={id:'late',section:'6',arrivalOffset:13,entries:[{id:'skip',kind:'manual'}]};
- assert.equal(C.rotationTurns(row),14);
- const state=setup();
- state.shifts.PM.rows.push(row);
- const normalized=C.normalize(state,config);
- const joined=normalized.shifts.PM.rows.at(-1);
- assert.equal(C.startingTurns(joined),13);
- assert.equal(C.rotationTurns(joined),14);
- assert.deepEqual(C.normalize(normalized,config),normalized);
+test('added sections ignore old JOIN offsets without losing real turns or assignments',()=>{
+ for(const arrivalOffsetShown of [true, false]){
+  const state=setup(),row={id:'late',section:'6',arrivalOffset:17,arrivalOffsetShown,
+   arrivalOrder:9,entries:[{id:'skip',kind:'manual'},{id:'party',kind:'party',primary:'C1',people:6}]};
+  state.shifts.PM.rows.push(row);
+  state.shifts.PM.assignments.C1=row.id;
+  assert.equal(C.rotationTurns(row),3);
+  const normalized=C.normalize(state,config),joined=normalized.shifts.PM.rows.at(-1);
+  assert.equal(C.startingTurns(joined),0);
+  assert.equal(C.rotationTurns(joined),3);
+  assert.equal(C.boardTableCount(joined),1);
+  assert.deepEqual(joined.entries,row.entries);
+  assert.equal(joined.arrivalOrder,9);
+  assert.equal(normalized.shifts.PM.assignments.C1,row.id);
+  assert.equal(row.arrivalOffset,17);
+  assert.deepEqual(C.normalize(normalized,config),normalized);
+ }
+});
+
+test('adding section 6 after 17 turns starts with no skips and retains the other rows',()=>{
+ const cfg={...config,servers:[...config.servers,'Late'],sectionRules:require('../dist/seed-section-rules.json')};
+ let s=C.initial(cfg,at);
+ const apply=(type,data)=>{s=C.reduce(s,cmd(type,{shift:'AM',...data}),cfg);};
+ for(const [section,server] of [['2-4','A.J.'],['3-5','Other'],['BAR','Sarah Kibler']])
+  apply('SECTION_SERVER',{formation:'2 SERVER',section,server});
+ const board=()=>s.shifts.AM;
+ for(const [i,count] of [12,17,11].entries())apply('SKIP',{rowId:board().rows[i].id,count});
+ const before=C.copy(board().rows),pm=C.copy(s.shifts.PM);
+ apply('ADD_SECTION',{formation:'2 SERVER',section:'6',server:'Late',tables:['C1','C2']});
+ const rowId=board().rows.at(-1).id,late=()=>board().rows.find(r=>r.id===rowId);
+ assert.deepEqual(late().entries,[]);
+ assert.equal(C.rotationTurns(late()),0);
+ assert.equal(C.nextBoardRow(board()).id,rowId);
+ assert.equal(board().assignments.C1,rowId);
+ apply('SKIP',{rowId,count:3});
+ assert.equal(C.rotationTurns(late()),3);
+ assert.ok(late().entries.every(e=>e.kind==='manual'));
+ apply('SKIP',{rowId,entryId:late().entries[1].id});
+ assert.equal(C.rotationTurns(late()),2);
+ apply('SEAT',{rowId,table:'C1',people:2});
+ assert.equal(C.boardTableCount(late()),1);
+ assert.equal(C.rotationTurns(late()),3);
+ assert.deepEqual(board().rows.slice(0,3),before);
+ assert.deepEqual(s.shifts.PM,pm);
 });

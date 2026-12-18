@@ -111,3 +111,26 @@ test('BAR auto skip and manual skips remain physical entries after a server tran
  assert.equal(board(f).rows[0].entries[0].kind,'manual');
  assert.deepEqual(order(f),['Megan','Angela','Bar staff']);
 });
+
+test('removing old JOIN turns preserves Move priority, including an entry restored by Undo',()=>{
+ for(const deleted of [false,true]){
+  const f=fixture([['Ukie',0],['Megan',1],['Angela',1]],'AM');
+  send(f,'SEAT',{table:'A3',rowId:'Angela',people:2});
+  transfer(f,'Ukie');
+  const expected=['Angela','Megan','Ukie'];
+  assert.deepEqual(order(f),expected);
+  const del=deleted&&send(f,'DELETE',{table:'A3'});
+  // Recreate the turn numbers recorded by clients that displayed JOIN.
+  const [to,,from]=board(f).rows;
+  const entry=deleted?f.state.undo[del.id].entry:to.entries.at(-1);
+  Object.assign(to,{arrivalOffset:17,arrivalOffsetShown:true});
+  Object.assign(from,{arrivalOffset:9,arrivalOffsetShown:true});
+  entry.rotationTransfer.from.turns+=9;
+  entry.rotationTransfer.toTurns+=17;
+  f.state=C.normalize(f.state,config);
+  assert.deepEqual(C.normalize(f.state,config),f.state);
+  if(deleted)send(f,'UNDO',{undoId:del.id});
+  assert.deepEqual(order(f),expected);
+  assert.deepEqual(board(f).rows.map(C.rotationTurns),[1,1,1]);
+ }
+});

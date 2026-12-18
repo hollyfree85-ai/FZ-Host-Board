@@ -23,7 +23,7 @@ function reservationUndoAvailable(r,now){const expiry=reservationUndoExpiry(r);r
 function reservationUndoExpired(r,now){const expiry=reservationUndoExpiry(r);return expiry!==null&&now>=expiry;}
 function emptyShift(){return {formation:'',rows:[],assignments:{}};}
 function initial(config,at=Date.now()){return {schema:1,day:dayAt(at),revision:0,updatedAt:at,shifts:{AM:emptyShift(),PM:emptyShift()},tables:Object.fromEntries(config.tables.map(t=>[t.id,{status:'ready'}])),parties:{},undo:{},receipts:{},tableHistory:{}};}
-function normalize(raw,config){const s=copy(raw||initial(config));s.shifts=s.shifts||{};for(const sh of ['AM','PM']){const b=s.shifts[sh]||(s.shifts[sh]=emptyShift());b.rows=list(b.rows);b.assignments=b.assignments||{};b.rows.forEach(r=>{r.entries=list(r.entries);if(r.arrivalOffset&&!r.arrivalOffsetShown){r.arrivalOffset=startingTurns(r);r.arrivalOffsetShown=true;}r.barAuto=r.barAuto!==false;});syncSectionAssignments(b,config);}s.tables=s.tables||{};for(const t of config.tables)s.tables[t.id]=s.tables[t.id]||{status:'ready'};s.parties=s.parties||{};s.undo=s.undo||{};s.receipts=s.receipts||{};return s;}
+function normalize(raw,config){const s=copy(raw||initial(config));s.shifts=s.shifts||{};for(const sh of ['AM','PM']){const b=s.shifts[sh]||(s.shifts[sh]=emptyShift());b.rows=list(b.rows);b.assignments=b.assignments||{};b.rows.forEach(r=>{r.entries=list(r.entries);r.barAuto=r.barAuto!==false;});removeJoinOffsets(b,s.undo,sh);syncSectionAssignments(b,config);}s.tables=s.tables||{};for(const t of config.tables)s.tables[t.id]=s.tables[t.id]||{status:'ready'};s.parties=s.parties||{};s.undo=s.undo||{};s.receipts=s.receipts||{};return s;}
 function rowOf(s,shift,id){const row=s.shifts[shift]?.rows.find(r=>r.id===id);if(!row)fail('Server row changed. Choose the server again.');return row;}
 // Added sections are local to one live shift and its selected formation.
 function shiftFormation(board,config,name=board?.formation){
@@ -95,18 +95,29 @@ function checkPartyLimit(board,config,ids,people,row,backupFormation,barLimit){
 function autoSkip(row,shift){row.entries=list(row.entries).filter(e=>e.kind!=='auto');if(shift!=='PM'||!row.barAuto||!String(row.section).toUpperCase().includes('BAR'))return;let count=0;row.entries=row.entries.flatMap(e=>{if(e.kind!=='party')return[e];count++;return count%2?[e]:[e,{id:'auto_'+e.id,kind:'auto',after:e.id,at:e.at}];});}
 function slots(row){return list(row.entries).reduce((n,e)=>n+(e.kind==='party'?Math.ceil(e.people/4):1),0);}
 function sectionOrder(a,b){const key=r=>String(r.section).split(/\s*\/\s*/).filter(s=>!/^BAR$/i.test(s)).sort((x,y)=>x.localeCompare(y,undefined,{numeric:true}))[0]||'ZZZ';return key(a).localeCompare(key(b),undefined,{numeric:true});}
-function startingTurns(row){
- const offset=row.arrivalOffset;
- if(!Number.isSafeInteger(offset)||offset<=0)return 0;
- // On old boards a host could batch-fill the starting turns before the first seating.
- // A single ordinary skip still advances the server beyond the automatic starting position.
- if(!row.arrivalOffsetShown){
-  const [first,second]=list(row.entries);
-  if(first?.kind==='manual'&&second?.kind==='manual'&&second.id===first.id+'_1')return 0;
+// Older Add Section rows carried virtual JOIN turns outside entries.
+// Keep the real entries and put any saved Move/Change tie on the same scale.
+function removeJoinOffsets(board,undo,shift){
+ const offsets=new Map();
+ for(const row of board.rows){
+  if(Number.isSafeInteger(row.arrivalOffset)&&row.arrivalOffset>0){
+   if(row.arrivalOffsetShown)offsets.set(row.id,row.arrivalOffset);
+   row.arrivalOffset=0;
+  }
+  delete row.arrivalOffsetShown;
  }
- return offset;
+ if(!offsets.size)return;
+ function adjust(move,rowId){
+  if(!move?.from)return;
+  if(offsets.has(rowId)&&Number.isSafeInteger(move.toTurns))move.toTurns-=offsets.get(rowId);
+  if(offsets.has(move.from.id)&&Number.isSafeInteger(move.from.turns))move.from.turns-=offsets.get(move.from.id);
+ }
+ for(const row of board.rows)for(const entry of row.entries)adjust(entry.rotationTransfer,row.id);
+ for(const item of list(undo))if(item?.shift===shift)adjust(item.entry?.rotationTransfer,item.party?.rowId);
 }
-function rotationTurns(row){return slots(row)+startingTurns(row);}
+// Keep the helper available to tablets still running the previous renderer.
+function startingTurns(){return 0;}
+function rotationTurns(row){return slots(row);}
 function eligibleRotationRows(board){return list(board?.rows).filter(r=>!r.cut&&slots(r)<60);}
 function boardTableCount(row){return list(row.entries).filter(entry=>entry.kind==='party').length;}
 function boardRotationRows(board){
@@ -484,9 +495,7 @@ function reduce(raw,cmd,config,now=cmd.at){let s=normalize(raw,config);if(!cmd.i
   if(!server||!list(config.servers).includes(server))fail('Choose an arriving server from the staff list.');
   if(b.rows.some(r=>!r.cut&&canonical(r.server).toLowerCase()===server.toLowerCase()))fail('This server already has an active section.','CONFLICT');
   if(!ids.length||new Set(ids).size!==ids.length||!ids.every(id=>available.tables.includes(id)))fail('Choose available tables. The table assignments may have changed.','CONFLICT');
-  const queue=rotationRows(b);
-  const row={id:'row_'+cmd.id,server,section:sec,cut:false,barAuto:true,entries:[],
-   arrivalOffset:Math.max(0,...queue.map(rotationTurns)),arrivalOffsetShown:true,arrivalOrder:s.revision+1};
+  const row={id:'row_'+cmd.id,server,section:sec,cut:false,barAuto:true,entries:[],arrivalOrder:s.revision+1};
   if(cmd.cutTime!==undefined)saveCutTime(row,cmd.cutTime);
   b.rows.push(row);
   (b.addedSections||={})[sec]=ids;

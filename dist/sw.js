@@ -1,4 +1,4 @@
-const VERSION='1.2.126',CACHE='fz-host-next-'+VERSION;
+const VERSION='1.2.127',CACHE='fz-host-next-'+VERSION;
 // Reinstall the silent host reminder assets in the existing offline cache.
 const ASSETS=['./','./index.html','./style.css','./core.js','./transport.js','./communications.js','./reservation-flow.js','./party-recommendations.js','./reservation-quota.js','./party-ui.js','./app.js','./history-log.js','./history-pdf.js','./floor-alerts.js','./cut-alerts.js','./table-alerts.js','./voice-commands.js','./app-updates.js','./app-config.json','./version.json','./manifest.webmanifest','./pdf-vendor/pdfmake.min.js','./pdf-vendor/vfs_fonts.js','./firebase-app-compat.js','./firebase-database-compat.js','./icon-192.png','./icon-512.png'].map(path=>/\.(js|css)$/.test(path)?path+'?v='+VERSION:path);
 self.addEventListener('install',e=>e.waitUntil(caches.open(CACHE).then(c=>c.addAll(ASSETS.map(url=>new Request(url,{cache:'reload'})))).then(()=>self.skipWaiting())));
