@@ -32,19 +32,16 @@
     h2,h3,p{margin:0}
     h2{font-size:1.56em;line-height:1.18;letter-spacing:-.035em}
     h3{font-size:1.1em;letter-spacing:-.015em}
-    .bar,.title,.call,.selecthead,.action{display:flex;align-items:center;gap:10px}
+    .bar,.title,.call,.selecthead{display:flex;align-items:center;gap:10px}
     .bar{padding:12px 20px;border-bottom:1px solid #dce5ec;position:sticky;top:0;z-index:1;background:white}
     .bar h2{margin-right:auto}
     #close{min-width:44px;padding:5px;background:transparent;border-color:transparent}
-    #pair{font-size: .91em;padding-inline:10px}
+    #share{font-size: .91em;padding-inline:10px}
     .body{padding:17px 20px 20px}
-    #pin{margin:0 0 16px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:12px;border-radius:10px;background:#e6f6f2;color:#08564e}
-    #digits{display:block;font-size:1.72em;font-weight:800;letter-spacing:.12em;font-variant-numeric:tabular-nums}
-    #pairNote,.hint,#empty,#activation p{color:#486074;font-size:.94em}
-    #activation p{max-width:50ch;margin:7px 0 14px}
-    #activation label{display:block;font-size:.94em;font-weight:700;margin-bottom:6px}
-    #activation input{background:white;color:#102b42;min-height:48px;border:1px solid #99afc0;border-radius:9px;min-width:0;width:100%;padding:10px}
-    #activate{min-height:48px}
+    #fallback{margin:0 0 16px;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:10px;padding:12px;border-radius:10px;background:#e6f6f2;color:#08564e}
+    #fallback label{grid-column:1/-1;font-size:.94em;font-weight:700}
+    #fallback input{background:white;color:#102b42;min-height:46px;border:1px solid #99afc0;border-radius:9px;min-width:0;width:100%;padding:10px;user-select:text;-webkit-user-select:text}
+    .hint,#empty,#setup{color:#486074;font-size:.94em}
     .title{justify-content:space-between;margin-bottom:9px}
     #tables{border-radius:12px;border:1px solid #90c3bc;background:#edf9f6;padding:9px}
     #toggle{border:none;background:transparent;font-size:1.05em;justify-content:flex-start;min-width:0;flex:1;padding:5px}
@@ -79,7 +76,7 @@
     @media(max-width:540px){
       .body{padding:12px}.bar{padding:8px 10px;gap:4px}h2{font-size:1.22em}
       #other{gap:6px}#other button{font-size:.91rem}
-      #pair{padding:6px}#pair svg,.call svg{display:none}
+      #share{padding:6px}#share svg,.call svg{display:none}
       .selecthead{gap:6px;flex-wrap:wrap}#send{min-width:4.5em}#toggle{flex:none;padding:1px;width:auto;font-size:1em}
       #count{font-size:.875rem;margin-left:auto}
       .items{padding-left:0}
@@ -93,22 +90,16 @@
   </style>
   <div class="bar">
     <h2>Busser calls</h2>
-    <button id="pair" hidden>${svg('phone')}Pair phone</button>
+    <button id="share" type="button" hidden>${svg('phone')}Copy Busser link</button>
     <button id="close" type="button" aria-label="Close Busser calls">${svg('close')}</button>
   </div>
   <div class="body">
     <div id="note" role="status" aria-live="polite"></div>
-    <div id="pin" hidden>
-      <div><b>One-time phone code</b><output id="digits"></output><span id="pairNote"></span></div>
-      <button id="hidePin">Hide code</button>
+    <p id="setup" role="status" hidden></p>
+    <div id="fallback" hidden>
+      <label for="staffLink">Copy this private link and share it only with Bussers.</label>
+      <button type="button" id="hideLink">Hide</button>
     </div>
-    <form id="activation" autocomplete="off" hidden>
-      <h3>Activate this Host device</h3>
-      <p>Use the private Host activation code. Keep it on this device. Busser phones use a separate one-time code.</p>
-      <label for="secret">Host activation code</label>
-      <div class="action"><input id="secret" type="password" autocapitalize="none" autocomplete="off" spellcheck="false" maxlength="160" required>
-      <button type="submit" id="activate" class="primary">Activate</button></div>
-    </form>
     <div id="main" hidden>
       <div class="title"><h3>New call</h3><span id="feed">Offline</span></div>
       <section id="tables">
@@ -164,19 +155,36 @@
     const clock = new Intl.DateTimeFormat('en-US', {timeZone:'America/Chicago',hour:'numeric',minute:'2-digit'});
     const chosen = new Map();
     const available = new Map();
-    let state = {}, busy = false, active = false, session = 0, pinTimer, messageTimer, gridKey, jobKey;
+    let state = {}, busy = false, active = false, session = 0, linkTimer, messageTimer, gridKey, jobKey;
     function note(message = '', warn = false) {
       clearTimeout(messageTimer);
       $('note').textContent = message;
       $('note').classList.toggle('warn',warn);
       if (message) messageTimer = setTimeout(() => note(),warn ? 6500 : 3700);
     }
-    function hideCode() {
-      clearTimeout(pinTimer);
-      $('pin').hidden = true;
-      $('digits').textContent = '';
-      $('pairNote').textContent = '';
+    function hideLink() {
+      clearTimeout(linkTimer);
+      const field = $('staffLink');
+      if (field) { field.value = ''; field.remove(); }
+      $('fallback').hidden = true;
     }
+    function selectLink(link) {
+      const field = document.createElement('input');
+      field.id = 'staffLink';
+      field.type = 'text';
+      field.readOnly = true;
+      field.autocomplete = 'off';
+      field.spellcheck = false;
+      field.value = link;
+      field.onclick = () => field.select();
+      $('hideLink').before(field);
+      $('fallback').hidden = false;
+      dialog.scrollTop = 0;
+      field.focus();
+      field.select();
+      linkTimer = setTimeout(hideLink,60000);
+    }
+    const linked = model => !!model.paired && !model.connecting;
     function setPicker(expanded) {
       $('picker').hidden = !expanded;
       for (const id of ['count','toggle']) $(id).setAttribute('aria-expanded',String(expanded));
@@ -186,10 +194,9 @@
       session++;
       chosen.clear();
       open.setAttribute('aria-expanded','false');
-      hideCode();
+      hideLink();
       note();
       setPicker(false);
-      $('secret').value = '';
       $('grid').replaceChildren();
       $('jobs').replaceChildren();
       gridKey = jobKey = null;
@@ -237,17 +244,16 @@
     }
     function paint() {
       if (!active) return;
-      $('activation').hidden = !!state.paired;
-      $('activate').disabled = busy;
-      $('secret').disabled = busy;
-      $('main').hidden = $('pair').hidden = !state.paired;
-      $('pair').disabled = busy || !state.online;
-      if (!state.paired) {
-        hideCode();
+      const ready = linked(state);
+      $('setup').hidden = ready;
+      $('main').hidden = $('share').hidden = !ready;
+      $('share').disabled = busy || !state.online || !ready;
+      if (!ready) {
+        $('setup').textContent = state.connecting ? 'Connecting this tablet…' : 'Open the private Host link once on this tablet.';
+        hideLink();
         chosen.clear();
         return;
       }
-      $('secret').value = '';
       const live = !!state.online;
       $('feed').classList.toggle('up',live);
       $('feed').textContent = live ? 'Live' : 'Offline';
@@ -267,7 +273,7 @@
           b.type = 'button';
           b.dataset.table = b.textContent = id;
           b.onclick = () => {
-            if (!active || !available.has(id) || !state.online || busy) return;
+            if (!active || !linked(state) || !available.has(id) || !state.online || busy) return;
             if (chosen.has(id)) chosen.delete(id);
             else chosen.set(id,available.get(id));
             paint();
@@ -297,7 +303,7 @@
       available.clear();
       for (const t of model.tables || []) if (t.cycle && !assigned.has(t.id)) available.set(t.id,t.cycle);
       if (!active) return;
-      if (!model.paired && previous.paired) { session++; hideCode(); }
+      if (!linked(model) && linked(previous)) { session++; hideLink(); note(); }
       for (const [id,cycle] of chosen) {
         if (available.get(id) !== cycle || !model.online) {
           chosen.clear();
@@ -325,7 +331,7 @@
       }
     }
     function send(kind) {
-      if (!state.paired || !state.online) return;
+      if (!linked(state) || !state.online) return;
       const ids = kind === 'table' ? Array.from(chosen.keys()) : [];
       if (kind === 'table' && (!ids.length || ids.some(id => chosen.get(id) !== available.get(id)))) return;
       void perform(() => api.send(kind,ids),() => {
@@ -345,26 +351,29 @@
     };
     dialog.addEventListener('close',() => { if (!dialog.open && active) reset(); });
     $('close').onclick = close;
-    $('activation').onsubmit = e => {
-      e.preventDefault();
-      const code = $('secret').value.trim();
-      $('secret').value = '';
-      if (code && !state.paired) void perform(() => api.activate(code),() => note('Host device activated.'));
-    };
-    $('pair').onclick = () => {
-      if (!state.paired || !state.online) return;
-      void perform(() => api.pair(),result => {
-        hideCode();
-        const ms = result.expires - Date.now();
-        if (!(ms > 0)) return note('Code expired. Pair again.',true);
-        $('digits').textContent = String(result.code);
-        $('pairNote').textContent = 'Enter on the Busser phone. Expires at ' + clock.format(result.expires) + '.';
-        $('pin').hidden = false;
-        dialog.scrollTop = 0;
-        pinTimer = setTimeout(hideCode,ms);
+    $('share').onclick = () => {
+      if (!linked(state) || !state.online || busy) return;
+      hideLink();
+      const run = session;
+      void perform(async () => {
+        const link = await api.share();
+        if (!active || run !== session || !state.authorized || !linked(state)) return;
+        if (typeof link !== 'string' || !/^https:\/\/[^\s]+$/i.test(link)) {
+          throw new Error('Unable to get a private Busser link. Try again.');
+        }
+        try {
+          await navigator.clipboard.writeText(link);
+          return null;
+        } catch {
+          // Clipboard permission or transient user activation may be unavailable.
+          return link;
+        }
+      },link => {
+        if (link) selectLink(link);
+        else note('Busser link copied. Share only with Bussers.');
       });
     };
-    $('hidePin').onclick = hideCode;
+    $('hideLink').onclick = hideLink;
     $('toggle').onclick = $('count').onclick = () => setPicker($('picker').hidden);
     $('send').onclick = () => send('table');
     for (const b of options) b.onclick = () => send(b.dataset.call);

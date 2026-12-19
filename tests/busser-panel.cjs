@@ -76,45 +76,91 @@ test('BUSSER is isolated in Message and follows the existing session gate', t =>
   unchanged();
 });
 
-test('The private Host code is separate from the expiring Busser code', async t => {
-  const requests = [];
-  const {open,get,update} = mount(t,{
-    async activate(code) { requests.push(code); update({paired:true,online:true}); },
-    async pair() { return {code:'000456',expires:Date.now()+80}; }
-  });
-  update({paired:false, online:false});
+const staffUrl = 'https://example.test/busser/#staff=demo%3D';
+
+test('Host is linked automatically with no editable inputs or code prompts', t => {
+  const {open,get,update,call,dialog,sent} = mount(t);
+  update({paired:false,online:false,connecting:false});
   open.click();
-  assert(!get('activation').hidden && get('main').hidden && get('pair').hidden);
-  assert.equal(get('secret').type,'password');
-  get('secret').value = '  TEST-KEY  ';
-  get('activate').click();
-  await afterRequest();
-  assert.deepEqual(requests,['TEST-KEY']);
-  assert.equal(get('secret').value,'');
-  assert(get('activation').hidden && !get('main').hidden && !get('pair').hidden);
-  get('pair').click();
-  await afterRequest();
-  assert.equal(get('digits').textContent,'000456');
-  assert(!get('pin').hidden);
-  await new Promise(resolve => setTimeout(resolve,110));
-  assert.equal(get('digits').textContent,'');
-  assert(get('pin').hidden);
+  const panel = dialog.querySelector('.fzBusserContent').shadowRoot;
+  assert(!get('setup').hidden && get('main').hidden && get('share').hidden);
+  assert.equal(get('setup').textContent,'Open the private Host link once on this tablet.');
+  assert.equal(panel.querySelector('input, textarea, form'),null);
+  assert.doesNotMatch(panel.textContent,/activation code|pair phone|one-time code/i);
+  update({paired:true,online:true,connecting:true});
+  assert.match(get('setup').textContent,/Connecting/);
+  assert(get('share').hidden && get('main').hidden);
+  call('men').click();
+  assert.deepEqual(sent,[]);
+  update({connecting:false});
+  assert(get('setup').hidden && !get('main').hidden && !get('share').hidden);
+  assert.equal(get('share').textContent,'Copy Busser link');
+  assert.equal(panel.querySelector('input, textarea, form'),null);
 });
 
-test('A pending pairing request cannot reveal the code to another session', async t => {
-  let resolve;
-  const {update,open,get} = mount(t,{pair:() => new Promise(done => {resolve=done;})});
+test('Copy Busser link passes the exact staff URL to the clipboard once and never displays it', async t => {
+  const requests = [], copied = [];
+  const {open,get,update,w,unchanged} = mount(t,{
+    async share() { requests.push('share'); return staffUrl; }
+  });
+  Object.defineProperty(w.navigator,'clipboard',{value:{async writeText(text){ copied.push(text); }}});
   update();
   open.click();
-  get('pair').click();
+  get('share').click();
+  get('share').click();
+  await afterRequest();
+  assert.deepEqual(requests,['share']);
+  assert.deepEqual(copied,[staffUrl]);
+  assert.match(get('note').textContent,/Busser link copied/);
+  assert(get('fallback').hidden);
+  assert.equal(get('staffLink'),null);
+  unchanged();
+});
+
+for (const clipboard of ['unavailable','denied']) {
+  test('Clipboard '+clipboard+' selects a readonly link, removed on hide, unlink or close', async t => {
+    const {w,open,get,update,panel} = mount(t,{async share(){return staffUrl;}});
+    if (clipboard === 'denied') {
+      Object.defineProperty(w.navigator,'clipboard',{value:{async writeText(){throw Error('Denied');}}});
+    }
+    update();
+    open.click();
+    for (const clear of [() => get('hideLink').click(), () => update({paired:false}), () => panel.close()]) {
+      update({paired:true});
+      get('share').click();
+      await afterRequest();
+      const field = get('staffLink');
+      assert(!get('fallback').hidden);
+      assert(field.readOnly);
+      assert.equal(field.value,staffUrl);
+      assert.equal(field.selectionStart,0);
+      assert.equal(field.selectionEnd,staffUrl.length);
+      assert.doesNotMatch(get('note').textContent,/copied/);
+      clear();
+      assert.equal(field.value,'');
+      assert.equal(get('staffLink'),null);
+      assert(get('fallback').hidden);
+    }
+  });
+}
+
+test('A pending share request cannot copy or display the link in another session', async t => {
+  let resolve;
+  const copied = [];
+  const {update,open,get,w} = mount(t,{share:() => new Promise(done => {resolve=done;})});
+  Object.defineProperty(w.navigator,'clipboard',{value:{async writeText(text){copied.push(text);}}});
+  update();
+  open.click();
+  get('share').click();
   update({authorized:false});
   update({authorized:true});
   open.click();
-  resolve({code:'012345',expires:Date.now()+60000});
+  resolve(staffUrl);
   await afterRequest();
-  assert(get('pin').hidden);
-  assert.equal(get('digits').textContent,'');
-  assert(!get('pair').disabled);
+  assert.deepEqual(copied,[]);
+  assert(get('fallback').hidden);
+  assert.equal(get('staffLink'),null);
+  assert(!get('share').disabled);
 });
 
 test('A1, D2, C6 and H3 are a single send. Other calls are independent. Double taps are ignored', async t => {
@@ -171,7 +217,7 @@ test('A different Cleaning cycle or lost connection invalidates the selection be
   assert.match(get('note').textContent,/Floor changed/);
   select('D2');
   update({online:false});
-  for (const button of [get('send'),get('pair'),...others.map(call)]) {
+  for (const button of [get('send'),get('share'),...others.map(call)]) {
     assert(button.disabled);
     button.click();
   }

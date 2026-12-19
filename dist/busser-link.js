@@ -1,4 +1,4 @@
-/* Isolated Busser relay. No requests are made until this Host is activated. */
+/* Isolated Busser relay. Only an entered Host with its own private link or saved session can connect. */
 (function () {
   'use strict';
   const floor = window.FZBusserFloor;
@@ -6,15 +6,25 @@
   const key = 'fz_busser_host_link_1';
   const url = 'https://fz-busser-board.hollyfree85.chatgpt.site/api/board';
   let token = localStorage.getItem(key) || '', last, error = '', pending = [], inFlight, timer, panel;
+  const staff='https://hollyfree85-ai.github.io/FZ-Host-Board/busser/#join=';
+  let ticket='', connecting=false, retryAfter=0;
+  function readLink(){
+    const fragment=window.location?.hash||'';
+    if(!fragment.startsWith('#host='))return;
+    const entry=/^#host=([a-f0-9]{64})$/.exec(fragment);
+    window.history.replaceState(window.history.state,'',window.location.pathname+window.location.search);
+    ticket=entry?.[1]||'';retryAfter=0;
+  }
+  readLink();
   const authorized = () => window.document && document.getElementById('roleGate')?.hidden &&
     (role==='Front Host'||role==='Floor Host'||(managerAuthorized&&(role==='Manager'||role==='Owner')));
   const ready = () => authorized() && connection?.connected && !!state && !!config && !!communications?.reservations;
   const usable = () => ready() && !connection.busy && !connection.readPending();
   const snapshot = () => floor.snapshot({live:state,config,reservations:communications.reservations},connection.now());
   const offline = 'Busser unavailable. Check the connection and try again.';
-  const expired = 'Activate this Host device to reconnect Busser.';
+  const expired = 'Reopen the private Host link on this tablet.';
   function paint() {
-    panel.update({authorized:!!authorized(),paired:!!token,online:!!(ready()&&token&&last?.online&&!error),
+    panel.update({authorized:!!authorized(),paired:!!token,connecting:connecting||!!(!token&&ticket),online:!!(ready()&&token&&last?.online&&!error),
       tables:last?.tables||[],jobs:last?.jobs||[],error});
   }
   async function post(data) {
@@ -33,7 +43,7 @@
     if(r.status===401&&current===token){
       token='';localStorage.removeItem(key);last=null;pending=[];paint();throw Error(expired);
     }
-    if(!r.ok)throw Error(r.status===403?'Check the Host activation code.':
+    if(!r.ok)throw Error(r.status===403?expired:
       r.status===429?'Too many tries. Please wait five minutes.':
       r.status===409?'Check the latest Floor and calls, then try again.':offline);
     return body;
@@ -66,28 +76,46 @@
   }
   function sync() {
     if(inFlight)return inFlight;
-    if(!token||!ready()){paint();return Promise.resolve();}
+    if(!authorized()||(!token&&!ticket)||Date.now()<retryAfter){paint();return Promise.resolve();}
+    if(token&&!ready()){paint();return Promise.resolve();}
     inFlight=(async()=>{
       try {
+        // A previously linked tablet continues using its own device session.
+        if(!token&&ticket) {
+          connecting=true;error='';paint();
+          const result=await post({action:'connect',ticket});
+          if(!authorized())return;
+          if(!/^[a-f0-9]{64}$/.test(result.token||''))throw Error(expired);
+          token=result.token;ticket='';retryAfter=0;
+          try{localStorage.setItem(key,token);}catch{/* Use in-memory session on this tablet. */}
+          connecting=false;paint();
+        }
+        if(!ready()){paint();return;}
         await exchange();
+        ticket='';
         if(pending.length&&token&&ready())await exchange();
-      } catch(e){error=e.message===expired?expired:offline;paint();}
-      finally {inFlight=null;}
+      } catch(e){
+        if(!token&&ticket&&connecting){
+          if(e.message===expired)ticket='';
+          else retryAfter=Date.now()+(e.message===offline?5000:300000);
+        }
+        error=e.message===expired?expired:e.message===offline?offline:e.message;
+      }
+      finally {connecting=false;inFlight=null;paint();}
     })();
     return inFlight;
   }
   function tick() {
     clearTimeout(timer);
-    void sync().finally(()=>{clearTimeout(timer);if(token&&authorized())timer=setTimeout(tick,document.hidden?4000:1600);});
+    void sync().finally(()=>{clearTimeout(timer);if((token||ticket)&&authorized())timer=setTimeout(tick,document.hidden?4000:1600);});
   }
   panel=window.FZBusserPanel({
-    async activate(code) {
-      const result=await post({action:'activate',code});
-      if(!authorized()||!result.token)throw Error(expired);
-      localStorage.setItem(key,result.token);
-      token=result.token;error='';paint();tick();await inFlight;
+    async share(){
+      if(!token||!ready())throw Error(offline);
+      const result=await post({action:'share'});
+      if(!authorized()||!/^[a-f0-9]{64}$/.test(result.ticket||''))throw Error(offline);
+      return staff+result.ticket;
     },
-    pair:()=>post({action:'invite'}),
     async send(kind,ids){
       if(!token||!ready()||!last?.online)throw Error(offline);
       const current=snapshot();
@@ -106,6 +134,7 @@
     if(!authorized()){last=null;panel.close();}
     paint();tick();
   }).observe(document.getElementById('roleGate'),{attributes:true,attributeFilter:['hidden']});
+  window.addEventListener('hashchange',()=>{readLink();tick();});
   window.addEventListener('online',tick);
   document.addEventListener('visibilitychange',tick);
   tick();
