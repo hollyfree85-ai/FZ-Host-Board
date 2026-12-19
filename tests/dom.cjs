@@ -985,3 +985,25 @@ test('saving a new server on the same A3 updates Next in Rotation on both tablet
   assert.deepEqual(app.floorRotation.cards.map(card=>card.tableCount),[1,1,1,1]);
  }finally{await pause(30);host.dom.window.close();second.dom.window.close();}
 });
+
+test('tablet Floor stays above LIVE after system bars, a taller notice and a PWA resize',async()=>{
+ const p=await page();
+ try{
+  const w=p.w,d=w.document,viewport=d.getElementById('floorViewport'),canvas=d.getElementById('floorCanvas');
+  const tables=()=>[...d.querySelectorAll('#map .table')].map(b=>[b.dataset.table,b.style.left,b.style.top,b.style.transform]);
+  const before=tables();assert.equal(before.length,56);
+  Object.defineProperty(w,'innerWidth',{value:1280,configurable:true});
+  Object.defineProperty(w,'innerHeight',{value:720,configurable:true});
+  let notice=29,top=138;
+  viewport.style.paddingBlock='3px';viewport.style.paddingTop='3px';viewport.style.paddingBottom='3px';
+  viewport.getBoundingClientRect=()=>({top,bottom:679,width:1280});
+  d.getElementById('notice').getBoundingClientRect=()=>({top:652-notice,height:notice});
+  d.querySelector('nav').getBoundingClientRect=()=>({top:652,height:68});
+  w.FZHostApp.pane('floor');
+  const fit=expected=>{w.dispatchEvent(new w.Event('resize'));assert.equal(canvas.style.height,expected+'px');};
+  fit(479);notice=54;fit(454);top=155;fit(437);
+  Object.defineProperty(w,'visualViewport',{value:{scale:1,offsetTop:0,height:680},configurable:true});
+  fit(397);w.visualViewport.height=720;notice=29;top=138;fit(479);
+  assert.deepEqual(tables(),before);assert.equal(p.shared.commits.length,0);assert.deepEqual(p.errors,[]);
+ }finally{await pause(30);p.dom.window.close();}
+});
