@@ -1,7 +1,7 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 const {JSDOM,ResourceLoader,VirtualConsole}=require('jsdom'),ROOT=path.resolve(__dirname,'../dist'),pause=n=>new Promise(r=>setTimeout(r,n));
 class Resources extends ResourceLoader{fetch(url){const u=new URL(url);if(u.origin!=='https://guest.test')throw Error('External guest test traffic blocked');return Promise.resolve(fs.readFileSync(ROOT+u.pathname));}}
-async function page(){let available=false;const calls=[],errors=[],vc=new VirtualConsole();vc.on('jsdomError',e=>errors.push(e.message));const dom=new JSDOM(fs.readFileSync(ROOT+'/book.html','utf8'),{url:'https://guest.test/book.html',resources:new Resources(),runScripts:'dangerously',pretendToBeVisual:true,virtualConsole:vc,beforeParse(w){w.HTMLElement.prototype.scrollIntoView=function(){};w.fetch=async(url,options)=>{calls.push({url,options});if(url.includes('/api/availability'))return {ok:true,json:async()=>({available,message:available?'Reservations are open for this time.':'Choose a valid seating time.'})};if(url.includes('/api/session'))return {ok:true,json:async()=>({token:'test'})};return {ok:false,json:async()=>({error:'Reservations could not be saved. Please try again.'})};};}});await new Promise(r=>dom.window.addEventListener('load',r,{once:true}));return {dom,w:dom.window,calls,errors,setAvailable:v=>available=v};}
+async function page(now){let available=false;const calls=[],errors=[],vc=new VirtualConsole();vc.on('jsdomError',e=>errors.push(e.message));const dom=new JSDOM(fs.readFileSync(ROOT+'/book.html','utf8'),{url:'https://guest.test/book.html',resources:new Resources(),runScripts:'dangerously',pretendToBeVisual:true,virtualConsole:vc,beforeParse(w){if(now){const DateBase=w.Date;w.Date=class extends DateBase{constructor(...args){super(...(args.length?args:[now.value]));}};}w.HTMLElement.prototype.scrollIntoView=function(){};w.fetch=async(url,options)=>{calls.push({url,options});if(url.includes('/api/availability'))return {ok:true,json:async()=>({available,message:available?'Reservations are open for this time.':'Choose a valid seating time.'})};if(url.includes('/api/session'))return {ok:true,json:async()=>({token:'test'})};return {ok:false,json:async()=>({error:'Reservations could not be saved. Please try again.'})};};}});await new Promise(r=>dom.window.addEventListener('load',r,{once:true}));return {dom,w:dom.window,calls,errors,setAvailable:v=>available=v};}
 test('guest mobile headline keeps the space when the line break is hidden',()=>{const html=fs.readFileSync(ROOT+'/book.html','utf8'),dom=new JSDOM(html);assert.equal(dom.window.document.querySelector('h1').textContent,'A table for your whole crew.');assert.match(html,/for <br>your/);dom.window.close();});
 test('guest validation blocks invalid times and a failed final save never confirms a booking',async()=>{
  const p=await page();try{const d=p.w.document;assert(d.getElementById('submit').disabled);d.getElementById('name').value='Fixture Guest';d.getElementById('phone').value='2565550123';d.getElementById('date').value='2026-12-01';d.getElementById('time').value='18:00';d.getElementById('check-availability').click();await pause(20);assert.match(d.getElementById('availability').textContent,/valid seating time/);assert(d.getElementById('submit').disabled);
@@ -14,5 +14,63 @@ test('an uncertain save can be retried with the same request ID when a later pre
  const p=await page();try{const d=p.w.document;p.setAvailable(true);d.getElementById('name').value='Fixture Guest';d.getElementById('phone').value='2565550123';d.getElementById('date').value='2026-12-01';d.getElementById('time').value='18:00';d.getElementById('check-availability').click();await pause(15);let submitted=[];
   p.w.fetch=async(url,options)=>{if(url.includes('/api/availability'))return {ok:true,json:async()=>({available:false,message:'Unable to check booking details'})};if(url.includes('/api/session'))return {ok:true,json:async()=>({token:'test'})};const body=JSON.parse(options.body);submitted.push(body.requestId);if(submitted.length===1)throw new p.w.TypeError('Failed to fetch');return {ok:true,status:200,json:async()=>({status:'confirmed',reference:'fixture',arrival:Date.parse('2026-12-02T00:00:00Z')})};};
   const submit=()=>d.getElementById('booking-form').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));submit();await pause(25);assert.equal(d.getElementById('submit').disabled,false);assert.equal(d.getElementById('submit').textContent,'CHECK MY RESERVATION');submit();await pause(25);assert.equal(submitted.length,2);assert.equal(submitted[0],submitted[1]);assert.equal(d.getElementById('confirmation').hidden,false);assert.deepEqual(p.errors,[]);
+ }finally{p.dom.window.close();}
+});
+test('holiday opening and last seating follow Huntsville dates, reverting to regular hours on other dates',async()=>{
+ const now={value:'2026-12-25T05:59:59Z'},p=await page(now);
+ try{
+  const d=p.w.document,by=id=>d.getElementById(id),date=by('date'),time=by('time'),notice=by('holiday-hours');
+  assert.equal(date.min,'2026-12-24');
+  assert.match(notice.textContent,/Dec 24 · 11:00 AM – 8:00 PM\. Last seating at 7:00 PM/);
+  assert.match(notice.textContent,/Dec 25 · 12:00 PM – 10:00 PM\. Last seating at 9:00 PM/);
+  assert.match(d.getElementById('booking-panel').textContent,/Thursday through Sunday, reserve at least 30 minutes in advance/);
+  p.setAvailable(true);
+  for(const [day,first,last,before,after] of [
+   ['2026-12-24','11:00','19:00','10:59','19:01'],
+   ['2026-12-25','12:00','21:00','11:59','21:01'],
+   ['2026-12-26','11:00','22:20','10:59','22:21'],
+   ['2026-12-27','11:00','21:20','10:59','21:21'],
+   ['2027-12-24','11:00','22:20','10:59','22:21']
+  ]){
+   date.value=day;date.dispatchEvent(new p.w.Event('input'));
+   assert.equal(time.min,first);assert.equal(time.max,last);
+   assert.match(by('time-help').textContent,/Huntsville time/);
+   for(const arrival of [before,first,last,after]){
+    const allowed=arrival===first||arrival===last;
+    time.value=arrival;
+    assert.equal(time.validity.valid,allowed);
+    by('check-availability').click();await pause(1);
+    assert.equal(by('submit').disabled,!allowed);
+   }
+  }
+  date.value='';date.dispatchEvent(new p.w.Event('change'));
+  assert.equal(time.min,'11:00');assert.equal(time.max,'21:20');
+  assert.match(by('time-help').textContent,/Choose a date/);
+  now.value='2026-12-25T06:00:00Z';d.dispatchEvent(new p.w.Event('visibilitychange'));
+  assert.equal(date.min,'2026-12-25');assert.doesNotMatch(notice.textContent,/Dec 24/);
+  assert.match(notice.textContent,/Dec 25/);
+  now.value='2026-12-26T06:00:00Z';d.dispatchEvent(new p.w.Event('visibilitychange'));
+  assert(notice.hidden);assert.equal(notice.textContent,'');
+  assert.deepEqual(p.errors,[]);
+ }finally{p.dom.window.close();}
+});
+test('booking form blocks groups below six and displays the server’s short-notice refusal',async()=>{
+ const p=await page({value:'2026-12-24T15:00:00Z'});
+ try{
+  const d=p.w.document,by=id=>d.getElementById(id);
+  by('date').value='2026-12-25';by('time').value='15:00';
+  by('people').value='5';by('check-availability').click();
+  assert(by('submit').disabled);assert.equal(p.calls.length,0);
+  assert.match(by('availability').textContent,/6 to 120 guests/);
+  by('people').value='6';
+  const message='Reservations require at least 30 minutes of advance notice.';
+  const requests=[];
+  p.w.fetch=async url=>{requests.push(url);return {ok:true,json:async()=>({available:false,message})};};
+  by('check-availability').click();await pause(5);
+  assert.equal(by('availability').textContent,message);
+  assert(by('submit').disabled);
+  by('booking-form').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));await pause(5);
+  assert(requests.length>0&&requests.every(url=>url.includes('/api/availability')));
+  assert.deepEqual(p.errors,[]);
  }finally{p.dom.window.close();}
 });

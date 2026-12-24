@@ -92,7 +92,7 @@ class HostCommunications{
      }
      const allocationChanged=!current||ReservationQuota.released(current)&&!ReservationQuota.released(next)||['date','time','people','table'].some(k=>current[k]!==next[k]);
      if(next&&!ReservationQuota.released(next)&&allocationChanged){
-      const availability=ReservationQuota.assess({records:board.reservations||{},date:next.date,time:next.time,people:next.people,excludeId:id});
+      const availability=ReservationQuota.assess({records:board.reservations||{},date:next.date,time:next.time,people:next.people,excludeId:id,now:this.connection.now()});
       if(!availability.available)throw Error(availability.message);
      }
      if(current&&next){const edited=['date','time','name','people','phone'].some(k=>current[k]!==next[k]);if(edited||current.status==='deleted'&&next.status!=='deleted'){next.smsRevisionAt=at;delete next.guestReply;}else if(current.guestReply)next.guestReply=current.guestReply;}

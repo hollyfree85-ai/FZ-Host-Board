@@ -1,18 +1,31 @@
 (function(root,factory){const api=factory(typeof module==='object'&&module.exports?require('./core.js'):root.HostCore);if(typeof module==='object'&&module.exports)module.exports=api;else root.ReservationQuota=api;})(globalThis,function(C){
 'use strict';
 const released=r=>!r||/^(done|completed?|deleted|cancelled|canceled|no.?show)$/i.test(r.status||'');
+const holidayHours={
+ '2026-12-24':{first:'11:00',last:'19:00',end:'19:01',message:'December 24 hours are 11 AM to 8 PM. Last seating is 7 PM (Huntsville time).'},
+ '2026-12-25':{first:'12:00',last:'21:00',end:'21:01',message:'December 25 hours are noon to 10 PM. Last seating is 9 PM (Huntsville time).'}
+};
+const weekday=date=>new Date(date+'T12:00:00Z').getUTCDay();
 function windowFor(date,time){
- const late=[5,6].includes(new Date(date+'T12:00:00Z').getUTCDay());
+ const late=[5,6].includes(weekday(date)),holiday=holidayHours[date];
  // Keep seating hours and informational totals; booking intake has no capacity gate.
- const ranges=late?[['11:00','15:00'],['15:00','17:00'],['17:00','19:00'],['19:00','21:00'],['21:00','22:21']]:[['11:00','15:00'],['15:00','17:00'],['17:00','19:00'],['19:00','21:21']];
+ const last=holiday?.last||(late?'22:20':'21:20'),endExclusive=holiday?.end||(late?'22:21':'21:21');
+ const starts=[holiday?.first||'11:00','15:00','17:00','19:00','21:00'].filter(t=>t<last&&(late||t!=='21:00'));
+ const ranges=starts.map((start,i)=>[start,starts[i+1]||endExclusive]);
  const range=ranges.find(([start,end])=>time>=start&&time<end);if(!range)return null;
- const [start,end]=range,format=value=>{const [hour,minute]=value.split(':').map(Number);return (hour%12||12)+':'+String(minute).padStart(2,'0')+(hour>=12?' PM':' AM');};return {id:date+'_'+start,start,end,limit:null,label:format(start)+' – '+format(end==='22:21'?'22:20':end==='21:21'?'21:20':end)};
+ const [start,end]=range,format=value=>{const [hour,minute]=value.split(':').map(Number);return (hour%12||12)+':'+String(minute).padStart(2,'0')+(hour>=12?' PM':' AM');};return {id:date+'_'+start,start,end,limit:null,label:format(start)+' – '+format(end===endExclusive?last:end)};
 }
 function linkedParty(live,id,r){return Object.values(live?.parties||{}).find(p=>p.reservationId===id||r?.partyId&&p.id===r.partyId);}
 function usage(records,date,time){const slot=windowFor(date,time);let used=0;const ids=[];if(slot)for(const[id,r]of Object.entries(records||{}))if(!released(r)&&r.date===date&&windowFor(r.date,r.time)?.id===slot.id){used+=Math.max(0,Number(r.people)||0);ids.push(id);}return {slot,used,remaining:null,ids};}
-function assess({records={},date,time,people,excludeId=''}){
+function assess({records={},date,time,people,excludeId='',now}){
  const u=usage(Object.fromEntries(Object.entries(records).filter(([id])=>id!==excludeId)),date,time),base={window:u.slot,used:u.used,remaining:null,limit:null,available:false};
- if(!Number.isInteger(people)||people<6||people>120||!u.slot||!Number.isFinite(C.reservationTime(date,time)))return {...base,reason:'invalid',message:'Choose a valid date, time and party size of 6 or more.'};
+ const arrival=C.reservationTime(date,time),current=records[excludeId];
+ if(!Number.isInteger(people)||people<6||people>120||!Number.isFinite(arrival))return {...base,reason:'invalid',message:'Choose a valid date, time and party size of 6 or more.'};
+ // A table assignment, non-time edit or Undo keeps the original reservation time.
+ if(!current||current.date!==date||current.time!==time){
+  if(!u.slot)return {...base,reason:'invalid',message:holidayHours[date]?.message||'Choose a time between 11 AM and '+([5,6].includes(weekday(date))?'10:20 PM':'9:20 PM')+' (Huntsville time).'};
+  if(now!==undefined&&[4,5,6,0].includes(weekday(date))&&arrival-now<30*60*1000)return {...base,reason:'lead-time',message:'Thursday through Sunday, reserve at least 30 minutes before arrival. Choose a later time.'};
+ }
  // Reservations record intent. READY tables, combinations and servers are checked
  // when the host actually seats the party, never while saving a reservation.
  return {...base,available:true,reason:'available',message:'Reservations are open for this time. Our host team will arrange your seating on arrival.'};

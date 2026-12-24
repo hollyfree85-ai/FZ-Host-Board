@@ -2,8 +2,29 @@
 const API='https://juicy-huntsville-reservations.hollyfree85.chatgpt.site';
 const el=id=>document.getElementById(id),form=el('booking-form');
 const dateFormat=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Chicago',year:'numeric',month:'2-digit',day:'2-digit'});
-const parts=Object.fromEntries(dateFormat.formatToParts(new Date()).map(x=>[x.type,x.value]));
-el('date').min=parts.year+'-'+parts.month+'-'+parts.day;
+const holidays={
+ '2026-12-24':{label:'Dec 24',open:'11:00',last:'19:00',close:'20:00'},
+ '2026-12-25':{label:'Dec 25',open:'12:00',last:'21:00',close:'22:00'}
+};
+function clock(value){
+ const [hour,minute]=value.split(':');
+ return (Number(hour)%12||12)+':'+minute+(Number(hour)>=12?' PM':' AM');
+}
+function refreshDates(){
+ const parts=Object.fromEntries(dateFormat.formatToParts(new Date()).map(x=>[x.type,x.value]));
+ const today=parts.year+'-'+parts.month+'-'+parts.day;
+ if(el('date').min===today)return;
+ el('date').min=today;
+ const notice=el('holiday-hours');
+ notice.replaceChildren();
+ for(const [date,special] of Object.entries(holidays)){
+  if(date<today)continue;
+  if(notice.childNodes.length)notice.append(document.createElement('br'));
+  notice.append(special.label+' · '+clock(special.open)+' – '+clock(special.close)+'. Last seating at '+clock(special.last)+'.');
+ }
+ notice.hidden=!notice.childNodes.length;
+}
+refreshDates();
 let saving=false,confirmed=null,details=null,availability=null,availabilitySequence=0,availabilityTimer;
 const selection=()=>({date:el('date').value,time:el('time').value,people:Number(el('people').value)});
 const thanksgivingDate='2026-11-26';
@@ -15,8 +36,11 @@ function pendingRetry(){return pending?.uncertain&&pending.signature===JSON.stri
 function submitState(){el('submit').disabled=saving||thanksgivingSelected()||!availability?.available&&!pendingRetry();if(!saving)el('submit').textContent=pendingRetry()?'CHECK MY RESERVATION':'Confirm reservation →';}
 async function checkAvailability(){
  const values=selection(),key=JSON.stringify(values),sequence=++availabilitySequence;availability=null;submitState();
+ hours();
  if(thanksgivingSelected()){availabilityStatus(closedMessage,'full');return;}
- if(!values.date||!values.time||!Number.isInteger(values.people)||values.people<6){availabilityStatus('Choose your date, time and number of guests to check your booking details.','pending');return;}
+ if(el('people').value&&(!Number.isInteger(values.people)||values.people<6||values.people>120)){availabilityStatus('Reservations are for parties of 6 to 120 guests.','full');return;}
+ if(!values.date||!values.time||!values.people){availabilityStatus('Choose your date, time and number of guests to check your booking details.','pending');return;}
+ if(!el('time').validity.valid){availabilityStatus('Choose a seating time from '+clock(el('time').min)+' to '+clock(el('time').max)+' in Huntsville.','full');return;}
  availabilityStatus('Checking booking time…','pending');
  try{const response=await fetch(API+'/api/availability?'+new URLSearchParams(values),{cache:'no-store'}),result=await response.json();if(sequence!==availabilitySequence||key!==JSON.stringify(selection()))return;
  if(!response.ok)throw Error(result.error||'Availability could not be checked. Please try again.');
@@ -29,10 +53,19 @@ for(const id of ['date','time','people'])el(id).addEventListener('input',schedul
 for(const id of ['date','time','people'])el(id).addEventListener('change',scheduleAvailability);
 el('check-availability').onclick=()=>void checkAvailability();
 window.addEventListener('online',()=>{if(!confirmed)void checkAvailability();});
-document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!confirmed)void checkAvailability();});
-setInterval(()=>{if(!document.hidden&&!saving&&!confirmed&&el('date').value&&el('time').value)void checkAvailability();},30000);
-function hours(){const d=el('date').value,day=new Date(d+'T12:00:00Z').getUTCDay(),late=day===5||day===6;el('time').max=late?'22:20':'21:20';el('time-help').textContent='11:00 AM – '+(late?'10:20 PM':'9:20 PM')+' · Huntsville time';}
-el('date').addEventListener('change',hours);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!confirmed){refreshDates();void checkAvailability();}});
+setInterval(()=>{if(!document.hidden&&!saving&&!confirmed){refreshDates();if(el('date').value&&el('time').value)void checkAvailability();}},30000);
+function hours(){
+ const date=el('date').value,day=new Date(date+'T12:00:00Z').getUTCDay(),special=holidays[date],time=el('time');
+ time.min=special?.open||'11:00';
+ time.max=special?.last||([5,6].includes(day)?'22:20':'21:20');
+ const help=el('time-help');
+ if(!date){help.textContent='Choose a date to see seating hours.';return;}
+ if(thanksgivingSelected()){help.textContent=closedMessage;return;}
+ help.textContent='Seating from '+clock(time.min)+' to '+clock(time.max)+(special?'. We close at '+clock(special.close):'')+' · Huntsville time';
+}
+for(const event of ['input','change'])el('date').addEventListener(event,hours);
+hours();
 const storage={read(){try{return JSON.parse(sessionStorage.getItem('juicy_booking_request'));}catch{return null;}},write(v){try{sessionStorage.setItem('juicy_booking_request',JSON.stringify(v));}catch{}}};
 let pending=storage.read();submitState();
 for(const id of ['name','phone','email','note','consent'])el(id).addEventListener('input',submitState);

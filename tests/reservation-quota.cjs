@@ -48,3 +48,40 @@ test('existing bookings never cap today or future reservation intake',()=>{
 test('reservation intake retains valid seating hours and party-size validation',()=>{
  for(const patch of [{people:5},{people:6.5},{people:121},{time:'10:59'},{time:'21:21'},{date:'bad'},{time:'25:00'}])assert.equal(Q.assess({...fixture(),...patch}).reason,'invalid');
 });
+test('Huntsville holiday seating times include first and last minute only on the two 2026 dates',()=>{
+ for(const [day,early,first,last,late] of [['2026-12-24','10:59','11:00','19:00','19:01'],['2026-12-25','11:59','12:00','21:00','21:01']]){
+  const check=(time,people=6)=>Q.assess({date:day,time,people,now});
+  for(const time of [early,late]){assert.equal(check(time).available,false);assert.match(check(time).message,/Last seating/);}
+  for(const time of [first,last]){assert.equal(check(time).available,true);assert.equal(check(time,5).available,false);}
+ }
+ assert(Q.windowFor('2027-12-24','22:20'));assert(Q.windowFor('2027-12-25','11:00'));
+});
+test('Thu through Sun require 30 full minutes in Huntsville including a winter Friday and summer Sunday',()=>{
+ for(const [day,arrival] of [['2026-12-24','2026-12-25T01:00Z'],['2026-12-25','2026-12-26T01:00Z'],['2026-12-26','2026-12-27T01:00Z'],['2026-12-27','2026-12-28T01:00Z'],['2027-06-20','2027-06-21T00:00Z']]){
+  const cutoff=Date.parse(arrival)-1800000;
+  const check=at=>Q.assess({date:day,time:'19:00',people:6,now:at});
+  assert.equal(check(cutoff).available,true,day);assert.equal(check(cutoff+1).reason,'lead-time',day);assert.equal(check(cutoff+60000).available,false,day);
+ }
+ for(const day of ['2026-12-21','2026-12-22','2026-12-23'])assert.equal(Q.assess({date:day,time:'19:00',people:6,now:C.reservationTime(day,'18:59')}).available,true);
+});
+test('manual saves recheck the clock on transaction retry and preserve old assignments and Undo',async()=>{
+ const vm=require('node:vm'),ctx={ReservationQuota:Q,HostCore:C};
+ vm.runInNewContext(require('node:fs').readFileSync(require.resolve('../dist/communications.js'),'utf8'),ctx);
+ const reservation={date:'2026-12-24',time:'19:00',people:6},old={...reservation,time:'20:00',status:'deleted'};
+ const board={live:{},config:{},reservations:{old}},cutoff=Date.parse('2026-12-25T00:30Z');
+ let clock=cutoff;
+ const instance=Object.create(ctx.HostCommunications.prototype);
+ instance.syncReservationSms=()=>{};
+ instance.connection={now:()=>clock,boardTransaction:async fn=>{
+  const candidate=fn(board);assert(candidate);
+  clock=cutoff+1;
+  const retried=fn(board);if(retried)Object.assign(board,retried);
+  return {committed:!!retried};
+ }};
+ await assert.rejects(instance.changeReservation('new',null,()=>reservation),/30 minutes/);
+ assert(!board.reservations.new);
+ await instance.changeReservation('old',old,r=>({...r,status:'scheduled'}));
+ await instance.changeReservation('old',board.reservations.old,r=>({...r,table:'A1'}));
+ assert.equal(board.reservations.old.time,'20:00');assert.equal(board.reservations.old.table,'A1');
+ assert.equal(Q.assess({records:board.reservations,excludeId:'old',...reservation,now:clock}).reason,'lead-time');
+});
