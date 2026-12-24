@@ -4,9 +4,30 @@ test('reminder boundaries catch up sleeping tablets without adding a ten-minute 
  const records={test:r()};assert.equal(F.alerts(records,now-1).length,0);
  assert.equal(F.alerts(records,now+30*60000-1)[0].title,'RESERVATION IN 1 HOUR');
  assert.equal(F.alerts(records,now+30*60000)[0].title,'RESERVATION IN 30 MINUTES');
- assert.equal(F.alerts(records,now+59*60000)[0].key,F.alerts(records,now+30*60000)[0].key);
+ const due=now+45*60000,prior=F.alerts(records,due-1);
+ assert.equal(prior.length,1);assert.equal(prior[0].key,F.alerts(records,now+30*60000)[0].key);
+ const alerts=F.alerts(records,due);
+ assert.equal(alerts.length,1);assert.equal(alerts[0].title,'RESERVATION IN 15 MINUTES');
+ assert.notEqual(alerts[0].key,prior[0].key);
+ assert.equal(F.alerts(records,now+60*60000-1)[0].key,alerts[0].key);
  assert.equal(F.alerts(records,now+60*60000).length,0);
  for(const status of ['cancelled','seated','completed','no-show','deleted'])assert.equal(F.alerts({test:{...r(),status}},now).length,0);
+});
+test('15-minute alerts follow the current appointment and skip inactive or already arrived parties',()=>{
+ const due=now+45*60000,guest=r();
+ const reminders=records=>F.alerts(records,due).filter(a=>a.title==='RESERVATION IN 15 MINUTES');
+ const group={host:guest,web:{...guest,source:'online'}};
+ const both=reminders(group);
+ assert.deepEqual(both.map(a=>a.id),['host','web']);assert.notEqual(both[0].key,both[1].key);
+ const moved={...guest,time:'18:30'};
+ assert.equal(reminders({host:moved}).length,0);
+ assert.notEqual(F.alerts({host:moved},due+30*60000)[0].key,both[0].key);
+ for(const status of ['cancelled','seated','completed','no-show','deleted'])
+  assert.equal(reminders({host:{...guest,status}}).length,0);
+ guest.guestReply={revision:F.revision(guest),confirmedAt:due-60000};
+ assert.equal(reminders({host:guest}).length,1);
+ guest.guestReply.arrivedAt=due-1000;
+ assert.equal(reminders({host:guest}).length,0);
 });
 test('upcoming online booking alerts have stable identity and include the actual date and party size',()=>{
  const online={...r(),date:'2026-11-25',source:'online'};

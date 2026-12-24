@@ -12,8 +12,8 @@ function alerts(records,now){const result=[];for(const[id,r]of Object.entries(re
  if(r.source==='online'&&now<at)result.push({...common,key:id+'_online_booking',title:'NEW ONLINE BOOKING',detail:'An online reservation has arrived. Review the guest details.'});
  const arrived=r.guestReply?.revision===revision(r)&&r.guestReply.arrivedAt;
  // Keep the current reminder eligible until the next stage, so a sleeping tablet
- // catches up on wake without showing both old reminders at once.
- for(const[kind,minutes,endMinutes]of [['1h',60,30],['30m',30,0]]){const due=at-minutes*60000;if(now>=due&&now<at-endMinutes*60000&&!arrived)result.push({...common,key:id+'_'+r.date+'_'+r.time+'_'+kind,title:kind==='1h'?'RESERVATION IN 1 HOUR':'RESERVATION IN 30 MINUTES',detail:'Prepare a suitable table. You can text the guest a reminder from Reservations.'});}
+ // catches up on wake without stacking reminders for the same reservation.
+ for(const[kind,minutes,endMinutes]of [['1h',60,30],['30m',30,15],['15m',15,0]]){const due=at-minutes*60000;if(now>=due&&now<at-endMinutes*60000&&!arrived)result.push({...common,key:id+'_'+r.date+'_'+r.time+'_'+kind,title:kind==='1h'?'RESERVATION IN 1 HOUR':'RESERVATION IN '+minutes+' MINUTES',detail:'Prepare a suitable table. You can text the guest a reminder from Reservations.'});}
  if(r.guestReply?.revision===revision(r))for(const[field,title]of [['confirmedAt','GUEST CONFIRMED'],['arrivedAt','PARTY ARRIVED · READY TO BE SEATED']]){const value=r.guestReply[field];if(value&&now>=value&&now-value<2*3600000&&Math.abs(now-at)<2*3600000)result.push({...common,key:id+'_'+field+'_'+value,title,detail:field==='arrivedAt'?'The guest replied HERE. Check table availability.':'The guest replied CONFIRM.'});}
 }return result;}
 function candidates(state,config,reservation,id,shift,records={},now=Date.now()){

@@ -131,10 +131,15 @@ test('new online booking alerts both tablets above the reservation dialog, updat
  }finally{a.dom.window.close();b.dom.window.close();}
 });
 
-test('one-hour and thirty-minute alerts each appear once and wake-up does not add a ten-minute alert',async()=>{
+test('60, 30 and 15 minute alerts each appear once and wake-up does not add a ten-minute alert',async()=>{
  const shared=fixture();shared.data.app.reservations={remind:{name:'Reminder Guest',date:'2026-10-21',time:'18:00',people:8,phone:'2565550123'}};
  const p=await page(shared);try{const d=p.w.document;d.querySelector('[data-entry-role="Front Host"]').click();assert.match(d.querySelector('.reservation-flow-alert').textContent,/RESERVATION IN 1 HOUR/);d.querySelector('[data-ack]').click();
   p.w.FZHostApp.connection.now=()=>NOW+30*60000;p.w.dispatchEvent(new p.w.Event('focus'));assert.match(d.querySelector('.reservation-flow-alert').textContent,/RESERVATION IN 30 MINUTES/);d.querySelector('[data-ack]').click();
+  p.w.FZHostApp.connection.now=()=>NOW+45*60000;d.dispatchEvent(new p.w.Event('visibilitychange'));
+  const card=d.querySelector('.reservation-flow-alert');
+  assert.match(card.textContent,/RESERVATION IN 15 MINUTES/);assert.match(card.textContent,/Reminder Guest/);assert.match(card.textContent,/8 guests/);
+  p.w.dispatchEvent(new p.w.Event('focus'));assert.equal(d.querySelectorAll('.reservation-flow-alert').length,1);
+  card.querySelector('[data-ack]').click();
   p.w.FZHostApp.connection.now=()=>NOW+50*60000;d.dispatchEvent(new p.w.Event('visibilitychange'));assert.equal(d.querySelector('.reservation-flow-alert'),null);assert.equal(shared.commits.length,0);assert.deepEqual(p.errors,[]);
  }finally{p.dom.window.close();}
 });
