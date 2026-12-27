@@ -450,9 +450,17 @@ function reduce(raw,cmd,config,now=cmd.at){let s=normalize(raw,config);if(!cmd.i
   const grouped=new Map();for(const sec of Object.keys(form).sort((a,z)=>a==='BAR'?1:z==='BAR'?-1:a.localeCompare(z,undefined,{numeric:true}))){const server=canonical(cmd.servers?.[sec]);if(!server)fail('Assign a server to Section '+sec);let r=grouped.get(server);if(!r){r={id:'row_'+cmd.id+'_'+grouped.size,server,section:sec,cut:false,barAuto:true,entries:[]};grouped.set(server,r);b.rows.push(r);}else r.section+=' / '+sec;for(const table of form[sec]){if(b.assignments[table])fail('Table '+table+' occurs in more than one section.');b.assignments[table]=r.id;}}
   break;}
  case 'SECTION_SERVER':{
-  const form=shiftFormation(b,config,cmd.formation),sec=String(cmd.section||''),server=canonical(cmd.server);if(!form||!Object.prototype.hasOwnProperty.call(form,sec))fail('Choose a formation section.');if(!server)fail('Choose an employee who has arrived.');
+  const form=shiftFormation(b,config,cmd.formation),sec=String(cmd.section||''),server=canonical(cmd.server);if(!form||!Object.prototype.hasOwnProperty.call(form,sec))fail('Choose a formation section.');
   if(b.formation&&b.formation!==cmd.formation)fail('Use Edit Formation to change the current formation.');
   const current=b.rows.find(r=>!r.cut&&String(r.section).split(' / ').includes(sec));if(cmd.expectedOwner!==undefined&&(current?.id||'')!==cmd.expectedOwner)fail('This section changed on another device. Reopen Formation & Servers.','CONFLICT');
+  // An explicitly blank saved section releases only its own coverage.
+  if(!server){
+   if(cmd.server!==''||!cmd.expectedOwner||!current)fail('Choose an employee who has arrived.');
+   current.section=String(current.section).split(' / ').filter(x=>x!==sec).join(' / ');
+   if(!current.section){current.cut=true;delete b.deferredTurns?.[current.id];}
+   for(const id of list(form[sec]))if(b.assignments[id]===current.id)delete b.assignments[id];
+   break;
+  }
   let target=b.rows.find(r=>!r.cut&&canonical(r.server)===server)||b.rows.find(r=>canonical(r.server)===server);if(!target){target={id:'row_'+cmd.id,server,section:'',cut:false,barAuto:true,entries:[]};b.rows.push(target);}
   for(const row of b.rows){const sections=String(row.section).split(' / ').filter(x=>x&&x!==sec);if(row===target){if(!sections.includes(sec))sections.push(sec);row.section=sections.join(' / ');row.cut=false;}else{row.section=sections.join(' / ');if(!sections.length)row.cut=true;}}
   if(cmd.workShift!==undefined){if(!['AM','PM','Double','Long Shift'].includes(cmd.workShift))fail('Choose AM, PM, Double Shift or Long Shift.');target.workShift=cmd.workShift;}

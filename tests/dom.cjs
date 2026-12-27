@@ -1041,3 +1041,56 @@ test('Pausing guest lists still hides both lists and leaves the original navigat
   assert.deepEqual([...d.querySelectorAll('nav [data-pane]:not([hidden])')].map(b=>b.textContent),['BOARD','FLOOR','MESSAGE','MORE']);
  }finally{p.dom.window.close();}
 });
+
+test('Formation & Servers clears saved S3 with the blank choice and keeps Ukie in S7 across tablets',async()=>{
+ const shared=fixture(),cfg=shared.data.app.config,formation='7 SERVER';
+ cfg.servers.push('Ukie');
+ cfg.sectionRules=require('../dist/seed-section-rules.json');
+ shared.data.app.live=C.initial(cfg,NOW);
+ const a=await page(shared),b=await page(shared);
+ try{
+  const d=a.w.document,other=b.w.document;
+  const choose=(el,value)=>{el.value=value;el.dispatchEvent(new a.w.Event('change',{bubbles:true}));};
+  const field=sec=>d.querySelector('#sectionAssignments select[data-section="'+sec+'"]');
+  const save=async sec=>{
+   const button=d.querySelector('[data-save-section="'+sec+'"]');
+   button.click();
+   await waitFor(()=>!button.disabled&&!a.w.FZHostApp.connection.busy,'section save');
+  };
+  a.w.FZHostApp.operation('setup');
+  choose(d.getElementById('setupFormation'),formation);
+  await waitFor(()=>b.w.FZHostApp.state.shifts.PM.formation===formation&&field(3),'PM formation');
+  choose(field(3),'Ukie');
+  const box=field(3).parentElement;
+  choose(box.querySelector('[data-arrival-shift]'),'Double');
+  choose(box.querySelector('[data-cut-time]'),'21:30');
+  await save(3);
+  const rowId=field(3).dataset.owner;
+  assert(rowId);
+  choose(field(7),'Ukie');await save(7);
+  assert.equal(b.w.FZHostApp.state.shifts.PM.rows[0].section,'3 / 7');
+  choose(field(4),'A.J.');
+  choose(field(3),'');await save(3);
+  assert.equal(field(3).dataset.owner,'');
+  assert.equal(box.querySelector('.arrival-status').textContent,'Not assigned yet');
+  assert.equal(box.querySelector('[data-cut-time]').value,'');
+  assert.equal(field(4).value,'A.J.');
+  assert.equal(field(7).dataset.owner,rowId);
+  const pm=b.w.FZHostApp.state.shifts.PM;
+  assert.equal(pm.rows.length,1);
+  assert.equal(pm.rows[0].section,'7');
+  assert.equal(pm.rows[0].workShift,'Double');
+  assert.equal(pm.rows[0].cutTime,'21:30');
+  for(const sec of ['3','7']){
+   const name=sec==='3'?'':'Ukie';
+   assert.equal(other.querySelector('[data-section-label="'+sec+'"] .section-server').textContent,name||'NOT ASSIGNED');
+   for(const id of cfg.formations[formation][sec])assert.equal(other.querySelector('[data-table="'+id+'"]').dataset.server,name);
+  }
+  a.w.FZHostApp.operation('setup');
+  assert.equal(field(3).value,'');assert.equal(field(7).value,'Ukie');
+  choose(field(3),'Hannah Dempsey');await save(3);
+  assert.equal(b.w.FZHostApp.state.shifts.PM.rows.find(r=>r.section==='3').server,'Hannah Dempsey');
+  assert.equal(b.w.FZHostApp.state.shifts.PM.rows.find(r=>r.id===rowId).section,'7');
+  assert.deepEqual(a.errors,[]);assert.deepEqual(b.errors,[]);
+ }finally{a.dom.window.close();b.dom.window.close();}
+});

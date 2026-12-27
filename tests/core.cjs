@@ -126,3 +126,44 @@ test('adding section 6 after 17 turns starts with no skips and retains the other
  assert.deepEqual(board().rows.slice(0,3),before);
  assert.deepEqual(s.shifts.PM,pm);
 });
+
+test('Clearing S3 after Ukie covers S7 preserves her row, linked party, skips and other assignments',()=>{
+ const cfg={...config,sectionRules:require('../dist/seed-section-rules.json')},formation='7 SERVER';
+ let s=C.initial(cfg,at);
+ const assign=(section,server,extra={})=>cmd('SECTION_SERVER',{formation,section,server,...extra});
+ s=C.reduce(s,assign('3','AM server',{shift:'AM'}),cfg);
+ s=C.reduce(s,assign('3','Ukie',{workShift:'Double',cutTime:'21:30'}),cfg);
+ const id=s.shifts.PM.rows[0].id;
+ s=C.reduce(s,cmd('SEAT',{rowId:id,table:'F2',secondary:['E2'],people:6}),cfg);
+ s=C.reduce(s,cmd('SKIP',{rowId:id,count:1}),cfg);
+ s=C.reduce(s,assign('7','Ukie'),cfg);
+ assert.equal(s.shifts.PM.rows[0].section,'3 / 7');
+ const other=C.reduce(s,assign('4','Other'),cfg);
+ other.shifts.PM.assignments.E3=other.shifts.PM.rows[1].id;
+ const clear=assign('3','',{expectedOwner:id});
+ const after=C.reduce(other,clear,cfg),pm=after.shifts.PM;
+ assert.deepEqual(pm.rows,[{...other.shifts.PM.rows[0],section:'7'},other.shifts.PM.rows[1]]);
+ assert.equal(pm.assignments.E3,other.shifts.PM.assignments.E3);
+ for(const t of ['E1','F1','F2','F3','E2'])assert.equal(pm.assignments[t],undefined);
+ for(const t of cfg.formations[formation]['7'])assert.equal(pm.assignments[t],id);
+ for(const key of ['parties','tables','undo','tableHistory','serverScreen'])assert.deepEqual(after[key],other[key],key);
+ assert.deepEqual(after.shifts.AM,other.shifts.AM);
+ assert.deepEqual(C.reduce(after,clear,cfg),after);
+ const filled=C.reduce(after,assign('3','Late',{expectedOwner:''}),cfg);
+ assert.throws(()=>C.reduce(filled,assign('3','',{expectedOwner:id}),cfg),e=>e.code==='CONFLICT');
+ assert.throws(()=>C.reduce(filled,assign('3',''),cfg),/Choose an employee/);
+ assert.equal(filled.shifts.PM.rows.find(r=>r.section==='3').server,'Late');
+});
+
+test('A saved section can be cleared before moving the only server without deleting the row',()=>{
+ const formation='7 SERVER',cfg={...config,sectionRules:require('../dist/seed-section-rules.json')};
+ const set=(s,section,server,expectedOwner='')=>C.reduce(s,cmd('SECTION_SERVER',{formation,section,server,expectedOwner}),cfg);
+ const old=set(C.initial(cfg,at),'3','Ukie'),row=old.shifts.PM.rows[0];
+ const blank=set(old,'3','',row.id);
+ assert.equal(blank.shifts.PM.formation,formation);
+ assert.deepEqual(blank.shifts.PM.assignments,{});
+ assert.equal(C.boardRotationRows(blank.shifts.PM).length,0);
+ assert.throws(()=>set(blank,'3',''),/Choose an employee/);
+ const moved=set(blank,'7','Ukie');
+ assert.deepEqual(moved.shifts.PM.rows,[{...row,section:'7'}]);
+});
