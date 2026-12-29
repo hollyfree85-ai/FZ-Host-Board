@@ -14,29 +14,43 @@ public final class MainActivity extends Activity {
     private TextView status;
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        ScrollView scroll = new ScrollView(this);
         LinearLayout panel=new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
         int pad=(int)(24*getResources().getDisplayMetrics().density);
         panel.setPadding(pad,pad,pad,pad);
         TextView title=new TextView(this);title.setText("FZ SMS Gateway");title.setTextSize(26);panel.addView(title);
         TextView description=new TextView(this);
-        description.setText("Dedicated restaurant phone. Host-triggered messages only. Incoming texts are filtered to today's reservations. Google Messages remains available. Keep this phone powered and connected.");
+        description.setText("Restaurant SMS only. Host taps Send or the bell on FZ Board. This phone sends the text using its default SMS SIM. Keep this phone powered and connected. Only today's reservation replies are shared.");
         panel.addView(description);
-        key=new EditText(this);key.setHint("Restaurant gateway key");key.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);panel.addView(key);
-        Button start=new Button(this);start.setText("Start gateway");panel.addView(start);
-        Button stop=new Button(this);stop.setText("Stop gateway");panel.addView(stop);
-        status=new TextView(this);status.setText("Gateway requires explicit SMS permissions and owner activation.");panel.addView(status);
-        setContentView(panel);
-        start.setOnClickListener(v->{
-            if(key.getText().toString().trim().length()<32){status.setText("Enter the private gateway key.");return;}
-            if(checkSelfPermission(Manifest.permission.SEND_SMS)!=PackageManager.PERMISSION_GRANTED||checkSelfPermission(Manifest.permission.RECEIVE_SMS)!=PackageManager.PERMISSION_GRANTED){
-                requestPermissions(new String[]{Manifest.permission.SEND_SMS,Manifest.permission.RECEIVE_SMS},10);return;}
-            if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED){
-                requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},11);return;}
-            Intent intent=new Intent(this,GatewayService.class).putExtra("key",key.getText().toString().trim());
-            startForegroundService(intent);key.setText("");status.setText("Gateway starting. Check the persistent notification.");
-        });
-        stop.setOnClickListener(v->{stopService(new Intent(this,GatewayService.class));status.setText("Gateway stopped.");});
+        key=new EditText(this);key.setHint("Private restaurant gateway key (once)");key.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);key.setSaveEnabled(false);panel.addView(key);
+        Button start=new Button(this);start.setText("CONNECT / START");panel.addView(start);
+        Button stop=new Button(this);stop.setText("DISCONNECT");panel.addView(stop);
+        status=new TextView(this);status.setText(GatewayCredentials.load(this).isEmpty()?"Not connected. Enter the manager's gateway key.":"Connection saved. Check the gateway notification, or tap CONNECT / START.");panel.addView(status);
+        scroll.addView(panel);setContentView(scroll);
+        start.setOnClickListener(v->connect());
+        stop.setOnClickListener(v->{GatewayCredentials.clear(this);stopService(new Intent(this,GatewayService.class));key.setText("");status.setText("Disconnected. No messages will be sent from FZ.");});
     }
-    @Override public void onRequestPermissionsResult(int r,String[] p,int[] result){super.onRequestPermissionsResult(r,p,result);status.setText("Review permissions, then tap Start gateway. SMS permissions may be restricted on this device.");}
+    private void connect(){
+        String entered=key.getText().toString().trim();
+        String supplied=entered.isEmpty()?GatewayCredentials.load(this):entered;
+        if(supplied.length()<32){status.setText("Enter the private gateway key.");return;}
+        if(checkSelfPermission(Manifest.permission.SEND_SMS)!=PackageManager.PERMISSION_GRANTED||checkSelfPermission(Manifest.permission.RECEIVE_SMS)!=PackageManager.PERMISSION_GRANTED){
+            requestPermissions(new String[]{Manifest.permission.SEND_SMS,Manifest.permission.RECEIVE_SMS},10);return;
+        }
+        if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED){
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},11);return;
+        }
+        if(!GatewayCredentials.save(this,supplied)){status.setText("Could not securely save the connection. Try again.");return;}
+        try{
+            startForegroundService(new Intent(this,GatewayService.class));
+            key.setText("");status.setText("Gateway starting. Check its persistent notification for ONLINE / OFFLINE.");
+        }catch(Exception e){status.setText("Could not start gateway. Check Android permissions and try again.");}
+    }
+    @Override public void onRequestPermissionsResult(int r,String[] p,int[] result){
+        super.onRequestPermissionsResult(r,p,result);
+        if(result.length==0){status.setText("Permission request cancelled.");return;}
+        for(int grant:result)if(grant!=PackageManager.PERMISSION_GRANTED){status.setText("Required permission was not granted. This gateway cannot operate.");return;}
+        connect();
+    }
 }

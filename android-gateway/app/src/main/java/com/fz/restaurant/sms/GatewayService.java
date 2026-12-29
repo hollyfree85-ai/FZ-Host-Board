@@ -19,7 +19,7 @@ public final class GatewayService extends Service {
     private static final String BASE="https://juicy-huntsville-reservations.hollyfree85.chatgpt.site/api/mode-b/";
     private static final String SENT="com.fz.restaurant.sms.SENT";
     private ScheduledExecutorService work;
-    private String key="";
+    private volatile String key="";
     private NotificationManager notifications;
     private final Map<String,Integer> left=new HashMap<>();
     private final Set<String> failed=new HashSet<>();
@@ -34,7 +34,7 @@ public final class GatewayService extends Service {
     }
     private Notification notification(String text){return new Notification.Builder(this,"fz_sms").setSmallIcon(android.R.drawable.stat_notify_chat).setContentTitle("FZ SMS Gateway").setContentText(text).setOngoing(true).setContentIntent(PendingIntent.getActivity(this,0,new Intent(this,MainActivity.class),PendingIntent.FLAG_IMMUTABLE)).build();}
     @Override public int onStartCommand(Intent i,int flags,int startId){
-        String supplied=i==null?null:i.getStringExtra("key");
+        String supplied=GatewayCredentials.load(this);
         if(supplied==null||supplied.length()<32||checkSelfPermission(Manifest.permission.SEND_SMS)!=PackageManager.PERMISSION_GRANTED||checkSelfPermission(Manifest.permission.RECEIVE_SMS)!=PackageManager.PERMISSION_GRANTED){stopSelf();return START_NOT_STICKY;}
         key=supplied;startForeground(1,notification("Connecting to restaurant…"));
         if(!registered){
@@ -43,8 +43,8 @@ public final class GatewayService extends Service {
             else{registerReceiver(incoming,received,"android.permission.BROADCAST_SMS",null);registerReceiver(sent,new IntentFilter(SENT));}
             registered=true;
         }
-        if(!running){running=true;work.scheduleWithFixedDelay(()->{try{poll();notifications.notify(1,notification("Online · waiting for Host"));}catch(Exception e){notifications.notify(1,notification("Offline / not enabled · check connection"));}},0,8,TimeUnit.SECONDS);}
-        return START_NOT_STICKY;
+        if(!running){running=true;work.scheduleWithFixedDelay(()->{try{if(checkSelfPermission(Manifest.permission.SEND_SMS)!=PackageManager.PERMISSION_GRANTED||checkSelfPermission(Manifest.permission.RECEIVE_SMS)!=PackageManager.PERMISSION_GRANTED||!SubscriptionManager.isValidSubscriptionId(SubscriptionManager.getDefaultSmsSubscriptionId()))throw new IOException("SMS SIM or permissions unavailable");poll();notifications.notify(1,notification("Online · waiting for Host"));}catch(Exception e){notifications.notify(1,notification("Offline / not enabled · check connection"));}},0,5,TimeUnit.SECONDS);}
+        return START_STICKY;
     }
     private JSONObject api(String route,JSONObject body)throws Exception{
         if(!running||key.isEmpty())throw new IOException("Stopped");
