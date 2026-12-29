@@ -2,7 +2,7 @@
 class HostCommunications{
  constructor(o){Object.assign(this,o);this.device=localStorage.getItem('fz_host_next_device')||HostCore.uid();localStorage.setItem('fz_host_next_device',this.device);this.peers={};this.messages={};this.unsubs=[];this.recorder=null;this.call=null;this.incoming=null;this.lastShout='';}
  watch(ref,fn,event='value'){const listener=snap=>{if(!this.closed&&root.document)fn(snap);};ref.on(event,listener,e=>{if(!this.closed&&root.document)this.toast(e.message);});this.unsubs.push(()=>ref.off(event,listener));}
- start(){this.closed=false;const base=this.connection.ref;this.watch(base.child('reservations'),snap=>{this.reservations=snap.val()||{};this.onReservationsChange?.();this.drawReservations?.();this.reservationLog?.render();this.reservationAlertCheck();});this.modeB=root.ModeBClient&&!this.guestListsPaused?new root.ModeBClient(this):null;this.reservationWatching=true;this.reservationAlertTimer=setInterval(()=>this.reservationAlertCheck(),30000);this.reservationResume=()=>this.reservationAlertCheck();for(const event of ['focus','online'])root.addEventListener(event,this.reservationResume);document.addEventListener('visibilitychange',this.reservationResume);this.reservationDialogObserver=new MutationObserver(()=>this.positionReservationAlerts());this.reservationDialogObserver.observe(document.body,{subtree:true,attributes:true,attributeFilter:['open']});
+ start(){this.closed=false;const base=this.connection.ref;this.watch(base.child('reservations'),snap=>{this.reservations=snap.val()||{};this.onReservationsChange?.();this.drawReservations?.();this.reservationLog?.render();this.reservationAlertCheck();});this.modeB=root.ModeBClient&&!this.guestListsPaused?new root.ModeBClient(this):null;this.reservationWatching=true;this.reservationAlertTimer=setInterval(()=>this.reservationAlertCheck(),30000);this.reservationResume=()=>{this.drawReservations?.();this.reservationAlertCheck();};for(const event of ['focus','online'])root.addEventListener(event,this.reservationResume);document.addEventListener('visibilitychange',this.reservationResume);this.reservationDialogObserver=new MutationObserver(()=>this.positionReservationAlerts());this.reservationDialogObserver.observe(document.body,{subtree:true,attributes:true,attributeFilter:['open']});
   if(this.teamToolsHidden)return;
   this.presence=base.child('presence/'+this.device);this.presence.onDisconnect().remove();this.publishPresence();this.presenceTimer=setInterval(()=>this.publishPresence(),20000);this.watch(base.child('presence'),s=>this.peers=s.val()||{});this.watch(base.child('messages').orderByKey().limitToLast(80),s=>{this.messages=s.val()||{};this.drawMessages();});this.watch(base.child('inbox/'+this.device),s=>{const v=s.val();if(!v||v.expiresAt<this.connection.now())return;const id=s.key;if(this.call||this.incoming){void base.child('calls/'+id).update({state:'busy'});return;}this.incoming={...v,id};this.incomingDialog();},'child_added');this.watch(base.child('shout'),s=>{const v=s.val();if(!v||v.id===this.lastShout||v.expiresAt<this.connection.now())return;this.lastShout=v.id;const layer=document.createElement('div');layer.className='shout';const text=document.createElement('span');text.textContent=v.text;const button=document.createElement('button');button.textContent='GOT IT';button.onclick=()=>layer.remove();layer.append(text,button);document.body.appendChild(layer);setTimeout(()=>layer.remove(),Math.max(0,v.expiresAt-this.connection.now()));});}
  publishPresence(){if(!this.presence||!this.connection.connected)return;void this.presence.set({role:this.getRole(),online:true,seenAt:this.connection.now(),device:this.device}).catch(()=>{});}
@@ -23,6 +23,7 @@ class HostCommunications{
   if(!root.document)return;
   void this.purgeExpiredReservations();if(document.getElementById('modal')?.open&&document.getElementById('reservationUndoList'))this.drawReservationUndo?.();
   if(this.isEntered&&!this.isEntered()){document.getElementById('reservationAlertStack')?.remove();return;}
+  if(this.reservationListExpiresAt<=this.connection.now())this.drawReservations?.();
   const alerts=ReservationFlow.alerts(this.reservations,this.connection.now()),keys=new Set(alerts.map(a=>'fz_res_flow_'+a.key));
   for(const card of document.querySelectorAll('#reservationAlertStack [data-alert-key]'))if(!keys.has(card.dataset.alertKey))card.remove();
   const stack=document.getElementById('reservationAlertStack');if(stack&&!stack.children.length)stack.remove();
@@ -142,6 +143,7 @@ class HostCommunications{
  }
  clearReservationPage(){
   this.reservationLog?.close();
+  clearTimeout(this.reservationListExpiryTimer);this.reservationListExpiresAt=Infinity;
   this.drawReservations=null;this.drawReservationUndo=null;this.refreshNotificationButton=null;
   this.reservationPageDay=null;
   document.getElementById('reservations')?.replaceChildren();
@@ -224,11 +226,25 @@ class HostCommunications{
   const filters={upcoming:$('upcomingReservations'),on:$('onReservationDate'),from:$('reservationsFromDate')};
   const list=$('reservationList');
   this.drawReservations=()=>{
-   if(!list.isConnected)return;
-   const day=date.value||this.connection.state.day;
+   clearTimeout(this.reservationListExpiryTimer);this.reservationListExpiresAt=Infinity;
+   if(this.closed||!list.isConnected)return;
+   const today=this.connection.state.day,day=date.value||today,now=this.connection.now();
    const rows=Object.entries(this.reservations||{})
-    .filter(([,r])=>r.status!=='deleted'&&(filter==='from'?r.date>=day:filter==='on'?r.date===day:r.date>=this.connection.state.day))
+    .filter(([,r])=>r.status!=='deleted'&&(filter==='from'?r.date>=day:filter==='on'?r.date===day:r.date>=today))
+    .filter(([,r])=>{
+     // Preserve explicit lookup of earlier dates; expire only the operational list.
+     // This is display-only: no reservation, table, quota, or SMS state changes.
+     if(filter!=='upcoming'&&r.date<today)return true;
+     const expires=HostCore.reservationTime(r.date,r.time)+60*60000;
+     if(!Number.isFinite(expires))return true;
+     if(now>=expires)return false;
+     this.reservationListExpiresAt=Math.min(this.reservationListExpiresAt,expires);
+     return true;
+    })
     .sort(([,a],[,b])=>(a.date+' '+a.time).localeCompare(b.date+' '+b.time));
+   if(Number.isFinite(this.reservationListExpiresAt)){
+    this.reservationListExpiryTimer=setTimeout(()=>this.drawReservations?.(),Math.max(1,Math.min(this.reservationListExpiresAt-now,2147483647)));
+   }
    $('resViewTitle').textContent=filter==='upcoming'?'Upcoming reservations':filter==='from'?'Reservations from selected date':'Reservations on selected date';
    $('resCount').textContent=rows.length+(rows.length===1?' party':' parties');
    for(const [key,btn] of Object.entries(filters))btn.setAttribute('aria-pressed',String(filter===key));
@@ -335,7 +351,7 @@ class HostCommunications{
      <button type="button" data-res-text="${key}" data-res-sms="reminder10" disabled>Last Text</button>
      <button data-res-conversation="${key}">SMS history</button>
     </div>
-    <div class="res-buttons"><button data-res-details="${key}">Details</button><button data-res-edit="${key}">Edit</button><button class="primary" data-res-done="${key}" ${ReservationQuota.released(r)?'disabled':''}>Done</button><button data-res-delete="${key}">Delete</button></div>
+    <div class="res-buttons"><button data-res-details="${key}">Details</button><button data-res-edit="${key}">Edit</button><button data-res-delete="${key}">Delete</button></div>
    </div>`;
   const button=attr=>card.querySelector('[data-res-'+attr+']');
   const shown=ReservationFlow.revision(r);
@@ -351,7 +367,6 @@ class HostCommunications{
   button('conversation').onclick=()=>this.modeB?.conversation(id);
   button('details').onclick=()=>this.openReservationDetails(id);
   button('edit').onclick=()=>this.editReservation(card,id,r);
-  button('done').onclick=()=>this.finishReservation(id,'done');
   button('delete').onclick=()=>this.finishReservation(id,'delete');
   return card;
  }
@@ -410,7 +425,7 @@ class HostCommunications{
   editor.querySelector('[data-res-field=name]').focus();
  }
 
- close(){this.closed=true;this.unsubs.forEach(fn=>fn());clearInterval(this.presenceTimer);clearInterval(this.reservationAlertTimer);this.modeB?.close();for(const event of ['focus','online'])root.removeEventListener(event,this.reservationResume);document.removeEventListener('visibilitychange',this.reservationResume);this.reservationDialogObserver?.disconnect();clearTimeout(this.recordTimer);if(this.recorder?.state==='recording')this.recorder.stop();if(this.call)void this.endCall();void this.presence?.remove();}
+ close(){this.closed=true;this.unsubs.forEach(fn=>fn());clearInterval(this.presenceTimer);clearInterval(this.reservationAlertTimer);clearTimeout(this.reservationListExpiryTimer);this.reservationListExpiresAt=Infinity;this.modeB?.close();for(const event of ['focus','online'])root.removeEventListener(event,this.reservationResume);document.removeEventListener('visibilitychange',this.reservationResume);this.reservationDialogObserver?.disconnect();clearTimeout(this.recordTimer);if(this.recorder?.state==='recording')this.recorder.stop();if(this.call)void this.endCall();void this.presence?.remove();}
 }
 root.HostCommunications=HostCommunications;
 })(globalThis);
