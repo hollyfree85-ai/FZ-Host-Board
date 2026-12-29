@@ -21,6 +21,7 @@ test('holiday opening and last seating follow Huntsville dates, reverting to reg
  try{
   const d=p.w.document,by=id=>d.getElementById(id),date=by('date'),time=by('time'),notice=by('holiday-hours');
   assert.equal(date.min,'2026-12-24');
+  assert.deepEqual(Array.from(d.querySelectorAll('.hours p b'),b=>b.textContent),['8:30 PM','9:30 PM']);
   assert.match(notice.textContent,/Dec 24 · 11:00 AM – 8:00 PM\. Last seating at 7:00 PM/);
   assert.match(notice.textContent,/Dec 25 · 12:00 PM – 10:00 PM\. Last seating at 9:00 PM/);
   assert.match(d.getElementById('booking-panel').textContent,/Reserve at least 2 hours in advance every day/);
@@ -28,9 +29,9 @@ test('holiday opening and last seating follow Huntsville dates, reverting to reg
   for(const [day,first,last,before,after] of [
    ['2026-12-24','11:00','19:00','10:59','19:01'],
    ['2026-12-25','12:00','21:00','11:59','21:01'],
-   ['2026-12-26','11:00','22:20','10:59','22:21'],
-   ['2026-12-27','11:00','21:20','10:59','21:21'],
-   ['2027-12-24','11:00','22:20','10:59','22:21']
+   ['2026-12-26','11:00','21:30','10:59','21:31'],
+   ['2026-12-27','11:00','20:30','10:59','20:31'],
+   ['2027-12-24','11:00','21:30','10:59','21:31']
   ]){
    date.value=day;date.dispatchEvent(new p.w.Event('input'));
    assert.equal(time.min,first);assert.equal(time.max,last);
@@ -44,7 +45,7 @@ test('holiday opening and last seating follow Huntsville dates, reverting to reg
    }
   }
   date.value='';date.dispatchEvent(new p.w.Event('change'));
-  assert.equal(time.min,'11:00');assert.equal(time.max,'21:20');
+  assert.equal(time.min,'11:00');assert.equal(time.max,'20:30');
   assert.match(by('time-help').textContent,/Choose a date/);
   now.value='2026-12-25T06:00:00Z';d.dispatchEvent(new p.w.Event('visibilitychange'));
   assert.equal(date.min,'2026-12-25');assert.doesNotMatch(notice.textContent,/Dec 24/);
@@ -71,6 +72,23 @@ test('booking form blocks groups below six and displays the server’s short-not
   assert(by('submit').disabled);
   by('booking-form').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));await pause(5);
   assert(requests.length>0&&requests.every(url=>url.includes('/api/availability')));
+  assert.deepEqual(p.errors,[]);
+ }finally{p.dom.window.close();}
+});
+test('Manage uses the selected arrival day and preserves only the exact original late time',async()=>{
+ const p=await page({value:'2026-12-29T04:00:00Z'});
+ try{
+  const by=id=>p.w.document.getElementById(id);
+  p.w.fetch=async url=>({ok:true,json:async()=>url.includes('/api/session')?{token:'test'}:{name:'Fixture',date:'2027-01-07',time:'21:20',people:6,status:'scheduled'}});
+  by('manage-lookup').dispatchEvent(new p.w.Event('submit',{cancelable:true}));
+  await pause(10);
+  const time=by('manage-time'),date=by('manage-date');
+  assert.equal(time.value,'21:20');assert(time.checkValidity());
+  time.value='20:31';time.dispatchEvent(new p.w.Event('input'));assert(!time.checkValidity());
+  date.value='2027-01-08';date.dispatchEvent(new p.w.Event('change'));assert.equal(time.max,'21:30');
+  time.value='21:30';assert(time.checkValidity());
+  time.value='21:31';assert(!time.checkValidity());
+  date.value='2027-01-10';date.dispatchEvent(new p.w.Event('input'));assert.equal(time.max,'20:30');
   assert.deepEqual(p.errors,[]);
  }finally{p.dom.window.close();}
 });

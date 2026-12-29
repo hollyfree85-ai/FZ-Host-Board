@@ -3,9 +3,9 @@ const now=Date.parse('2026-11-18T20:00:00Z'),date='2026-11-18';
 function fixture(ids=['L5','L6','R5','R6','H2','H3']){const config={tables:ids.map(id=>({id})),formations:{test:{'4':ids.filter(id=>!id.startsWith('R')),'5':ids.filter(id=>id.startsWith('R'))}}};const live=C.initial(config,now);live.shifts.PM={formation:'test',rows:[{id:'l',section:'4',server:'Server L',entries:[]},{id:'r',section:'5',server:'Server R',entries:[]}],assignments:Object.fromEntries(ids.map(id=>[id,id.startsWith('R')?'r':'l']))};live.shifts.AM=C.copy(live.shifts.PM);return {live,config,records:{},date,time:'17:00',people:6,now};}
 test('all reservation windows are unlimited and retain Chicago seating-hour boundaries',()=>{
  for(const d of ['2026-11-15','2026-11-16','2026-11-17','2026-11-18','2026-11-19']){
-  assert.equal(Q.windowFor(d,'14:59').limit,null);assert.equal(Q.windowFor(d,'15:00').limit,null);assert.equal(Q.windowFor(d,'16:59').limit,null);assert.equal(Q.windowFor(d,'17:00').limit,null);assert.equal(Q.windowFor(d,'19:00').limit,null);assert.equal(Q.windowFor(d,'21:20').limit,null);assert.equal(Q.windowFor(d,'21:21'),null);
+  assert.equal(Q.windowFor(d,'14:59').limit,null);assert.equal(Q.windowFor(d,'15:00').limit,null);assert.equal(Q.windowFor(d,'16:59').limit,null);assert.equal(Q.windowFor(d,'17:00').limit,null);assert.equal(Q.windowFor(d,'19:00').limit,null);assert.equal(Q.windowFor(d,'20:30').limit,null);assert.equal(Q.windowFor(d,'20:31'),null);
  }
- for(const d of ['2026-11-20','2026-11-21']){assert.equal(Q.windowFor(d,'15:00').limit,null);assert.equal(Q.windowFor(d,'17:00').limit,null);assert.equal(Q.windowFor(d,'19:00').limit,null);assert.equal(Q.windowFor(d,'21:00').limit,null);assert.equal(Q.windowFor(d,'22:20').limit,null);assert.equal(Q.windowFor(d,'22:21'),null);}
+ for(const d of ['2026-11-20','2026-11-21']){assert.equal(Q.windowFor(d,'15:00').limit,null);assert.equal(Q.windowFor(d,'17:00').limit,null);assert.equal(Q.windowFor(d,'19:00').limit,null);assert.equal(Q.windowFor(d,'21:00').limit,null);assert.equal(Q.windowFor(d,'21:30').limit,null);assert.equal(Q.windowFor(d,'21:31'),null);}
 });
 test('all host/online reservations count people including seated until completed; release only this party',()=>{
  const records=Object.fromEntries(['scheduled','confirmed','arrived','seated','completed','deleted'].map((status,i)=>[i,{date,time:'17:00',people:10,status,source:i%2?'online':'host'}]));
@@ -46,7 +46,7 @@ test('existing bookings never cap today or future reservation intake',()=>{
  }
 });
 test('reservation intake retains valid seating hours and party-size validation',()=>{
- for(const patch of [{people:5},{people:6.5},{people:121},{time:'10:59'},{time:'21:21'},{date:'bad'},{time:'25:00'}])assert.equal(Q.assess({...fixture(),...patch}).reason,'invalid');
+ for(const patch of [{people:5},{people:6.5},{people:121},{time:'10:59'},{time:'20:31'},{date:'bad'},{time:'25:00'}])assert.equal(Q.assess({...fixture(),...patch}).reason,'invalid');
 });
 test('Huntsville holiday seating times include first and last minute only on the two 2026 dates',()=>{
  for(const [day,early,first,last,late] of [['2026-12-24','10:59','11:00','19:00','19:01'],['2026-12-25','11:59','12:00','21:00','21:01']]){
@@ -54,7 +54,7 @@ test('Huntsville holiday seating times include first and last minute only on the
   for(const time of [early,late]){assert.equal(check(time).available,false);assert.match(check(time).message,/Last seating/);}
   for(const time of [first,last]){assert.equal(check(time).available,true);assert.equal(check(time,5).available,false);}
  }
- assert(Q.windowFor('2027-12-24','22:20'));assert(Q.windowFor('2027-12-25','11:00'));
+ assert(Q.windowFor('2027-12-24','21:30'));assert(Q.windowFor('2027-12-25','11:00'));
 });
 test('Every day requires 120 full minutes in Huntsville including a winter Friday and summer Sunday',()=>{
  for(const [day,arrival] of [['2026-12-24','2026-12-25T01:00Z'],['2026-12-25','2026-12-26T01:00Z'],['2026-12-26','2026-12-27T01:00Z'],['2026-12-27','2026-12-28T01:00Z'],['2027-06-20','2027-06-21T00:00Z']]){
@@ -84,4 +84,21 @@ test('manual saves recheck the clock on transaction retry and preserve old assig
  await instance.changeReservation('old',board.reservations.old,r=>({...r,table:'A1'}));
  assert.equal(board.reservations.old.time,'20:00');assert.equal(board.reservations.old.table,'A1');
  assert.equal(Q.assess({records:board.reservations,excludeId:'old',...reservation,now:clock}).reason,'lead-time');
+});
+test('party cutoffs include the final minute, require two hours and preserve later bookings already made',()=>{
+ for(const [date,last,late,old,message] of [
+  ['2027-01-07','20:30','20:31','21:20',/8:30 PM/],
+  ['2027-01-08','21:30','21:31','22:20',/9:30 PM/]
+ ]){
+  const now=C.reservationTime(date,last)-7200000;
+  const check=(time,extra={})=>Q.assess({date,time,now,people:6,...extra});
+  assert.equal(check(last).available,true);
+  assert.equal(check(last,{now:now+1}).reason,'lead-time');
+  assert.equal(check(late).available,false);
+  assert.match(check(late).message,message);
+  assert.equal(check(old).available,false);
+  const existing={records:{r:{date,time:old,people:6}},excludeId:'r',people:8};
+  assert.equal(check(old,existing).available,true);
+  assert.equal(check(late,existing).available,false);
+ }
 });

@@ -40,7 +40,7 @@ async function checkAvailability(){
  if(thanksgivingSelected()){availabilityStatus(closedMessage,'full');return;}
  if(el('people').value&&(!Number.isInteger(values.people)||values.people<6||values.people>120)){availabilityStatus('Reservations are for parties of 6 to 120 guests.','full');return;}
  if(!values.date||!values.time||!values.people){availabilityStatus('Choose your date, time and number of guests to check your booking details.','pending');return;}
- if(!el('time').validity.valid){availabilityStatus('Choose a seating time from '+clock(el('time').min)+' to '+clock(el('time').max)+' in Huntsville.','full');return;}
+ if(!el('time').validity.valid){availabilityStatus('Choose a reservation time from '+clock(el('time').min)+' to '+clock(el('time').max)+' in Huntsville.','full');return;}
  availabilityStatus('Checking booking time…','pending');
  try{const response=await fetch(API+'/api/availability?'+new URLSearchParams(values),{cache:'no-store'}),result=await response.json();if(sequence!==availabilitySequence||key!==JSON.stringify(selection()))return;
  if(!response.ok)throw Error(result.error||'Availability could not be checked. Please try again.');
@@ -55,14 +55,18 @@ el('check-availability').onclick=()=>void checkAvailability();
 window.addEventListener('online',()=>{if(!confirmed)void checkAvailability();});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!confirmed){refreshDates();void checkAvailability();}});
 setInterval(()=>{if(!document.hidden&&!saving&&!confirmed){refreshDates();if(el('date').value&&el('time').value)void checkAvailability();}},30000);
-function hours(){
- const date=el('date').value,day=new Date(date+'T12:00:00Z').getUTCDay(),special=holidays[date],time=el('time');
+function reservationHours(date,time){
+ const day=new Date(date+'T12:00:00Z').getUTCDay(),special=holidays[date];
  time.min=special?.open||'11:00';
- time.max=special?.last||([5,6].includes(day)?'22:20':'21:20');
+ time.max=special?.last||([5,6].includes(day)?'21:30':'20:30');
+ return special;
+}
+function hours(){
+ const date=el('date').value,time=el('time'),special=reservationHours(date,time);
  const help=el('time-help');
- if(!date){help.textContent='Choose a date to see seating hours.';return;}
+ if(!date){help.textContent='Choose a date to see reservation hours.';return;}
  if(thanksgivingSelected()){help.textContent=closedMessage;return;}
- help.textContent='Seating from '+clock(time.min)+' to '+clock(time.max)+(special?'. We close at '+clock(special.close):'')+' · Huntsville time';
+ help.textContent='Reservations from '+clock(time.min)+' to '+clock(time.max)+(special?'. We close at '+clock(special.close):'')+' · Huntsville time';
 }
 for(const event of ['input','change'])el('date').addEventListener(event,hours);
 hours();
@@ -95,6 +99,16 @@ el('calendar').onclick=()=>{if(!confirmed)return;const stamp=at=>new Date(at).to
  // Self-service uses only the public, rate-limited API; no direct guest database access.
  if(el('manage-lookup')){
  let managed=null,manageBusy=false;
+ function editHours(){
+  const date=el('manage-date').value,time=el('manage-time');
+  reservationHours(date,time);
+  // Existing reservations may keep their original time when only the party size changes.
+  if(managed && date===managed.date && time.value===managed.time){
+   if(time.value>time.max)time.max=time.value;
+   if(time.value<time.min)time.min=time.value;
+  }
+ }
+ for(const id of ['manage-date','manage-time'])for(const event of ['input','change'])el(id).addEventListener(event,editHours);
  const status=message=>{el('manage-status').textContent=message;};
  async function manageRequest(action){
   const requestId=uuid(),sessionResponse=await fetch(API+'/api/session?id='+encodeURIComponent(requestId),{cache:'no-store'}),session=await sessionResponse.json();
@@ -107,7 +121,7 @@ el('calendar').onclick=()=>{if(!confirmed)return;const stamp=at=>new Date(at).to
  async function manage(action){if(manageBusy)return;manageBusy=true;status('Checking reservation…');
   try{
    const r=await manageRequest(action);managed=r;el('manage-name').textContent=r.name;
-   el('manage-date').value=r.date;el('manage-time').value=r.time;el('manage-people').value=r.people;
+   el('manage-date').value=r.date;el('manage-time').value=r.time;el('manage-people').value=r.people;editHours();
    el('manage-edit').hidden=r.status==='cancelled';status(action==='cancel'?'Reservation cancelled.':action==='save'?'Changes saved. Please keep your original manage code.':'Reservation found.');
   }catch(error){managed=null;el('manage-edit').hidden=true;status(error.message);}finally{manageBusy=false;}
  }

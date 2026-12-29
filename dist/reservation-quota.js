@@ -8,8 +8,8 @@ const holidayHours={
 const weekday=date=>new Date(date+'T12:00:00Z').getUTCDay();
 function windowFor(date,time){
  const late=[5,6].includes(weekday(date)),holiday=holidayHours[date];
- // Keep seating hours and informational totals; booking intake has no capacity gate.
- const last=holiday?.last||(late?'22:20':'21:20'),endExclusive=holiday?.end||(late?'22:21':'21:21');
+ // Party reservation hours are independent of walk-in seating and floor alerts.
+ const last=holiday?.last||(late?'21:30':'20:30'),endExclusive=holiday?.end||(late?'21:31':'20:31');
  const starts=[holiday?.first||'11:00','15:00','17:00','19:00','21:00'].filter(t=>t<last&&(late||t!=='21:00'));
  const ranges=starts.map((start,i)=>[start,starts[i+1]||endExclusive]);
  const range=ranges.find(([start,end])=>time>=start&&time<end);if(!range)return null;
@@ -23,12 +23,12 @@ function assess({records={},date,time,people,excludeId='',now}){
  if(!Number.isInteger(people)||people<6||people>120||!Number.isFinite(arrival))return {...base,reason:'invalid',message:'Choose a valid date, time and party size of 6 or more.'};
  // A table assignment, non-time edit or Undo keeps the original reservation time.
  if(!current||current.date!==date||current.time!==time){
-  if(!u.slot)return {...base,reason:'invalid',message:holidayHours[date]?.message||'Choose a time between 11 AM and '+([5,6].includes(weekday(date))?'10:20 PM':'9:20 PM')+' (Huntsville time).'};
+  if(!u.slot)return {...base,reason:'invalid',message:holidayHours[date]?.message||'Choose a time between 11 AM and '+([5,6].includes(weekday(date))?'9:30 PM':'8:30 PM')+' (Huntsville time).'};
   if(now!==undefined&&arrival-now<120*60*1000)return {...base,reason:'lead-time',message:'Reserve at least 2 hours before arrival. Choose a later time.'};
  }
  // Reservations record intent. READY tables, combinations and servers are checked
  // when the host actually seats the party, never while saving a reservation.
- return {...base,available:true,reason:'available',message:'Reservations are open for this time. Our host team will arrange your seating on arrival.'};
+ return {...base,available:true,reason:'available',message:'Reservations are open for this time.'};
 }
 function reduceBoard(root,cmd,now){
  if(!root?.live||!root.config)throw Error('Current Board is unavailable.');
