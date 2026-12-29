@@ -37,7 +37,10 @@ function reduceBoard(root,cmd,now){
  if(!root?.live||!root.config)throw Error('Current Board is unavailable.');
  if(root.live.receipts?.[cmd.id]||root.live.tableHistory?.[cmd.id])return root;
  const before=root.live,party=cmd.type==='CLEAR_ENTRY'?before.parties?.[cmd.entryId]:C.partyFor(before,cmd.table),restored=cmd.type==='UNDO'?before.undo?.[cmd.undoId]?.party:cmd.type==='RESTORE_READY'?C.list(before.shifts?.[cmd.shift]?.rows).flatMap(r=>C.list(r.entries)).find(e=>e.id===cmd.entryId):null;
- const records={...root.reservations},id=cmd.reservationId||party?.reservationId||Object.keys(records).find(id=>records[id]?.partyId===party?.id&&party)||restored?.reservationId||Object.keys(records).find(id=>restored&&records[id]?.partyId===restored.id);
+ const records={...root.reservations};
+ // A prior seating that was explicitly reopened as a booking must not be restored as a live party.
+ if(restored&&Object.values(records).some(r=>C.list(r?.reopenedPartyIds).includes(restored.id)))throw Error('This old party was reopened as a reservation. Seat the guests from Reservations instead.');
+ const id=cmd.reservationId||party?.reservationId||Object.keys(records).find(id=>records[id]?.partyId===party?.id&&party)||restored?.reservationId||Object.keys(records).find(id=>restored&&records[id]?.partyId===restored.id);
  if(cmd.type==='SEAT'&&id){const r=records[id];if(released(r)||r.status==='seated'||r.date!==before.day||r.people!==cmd.people||cmd.reservationStamp&&JSON.stringify(r)!==cmd.reservationStamp)throw Error('Reservation changed. Reopen its details before seating.');}
  const next=C.reduce(before,cmd,root.config,now);
  if(id&&records[id]){
