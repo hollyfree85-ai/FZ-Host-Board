@@ -1428,6 +1428,148 @@ test('Row boundaries, all three stage transition alerts, no automatic sends, his
   assert.equal(sends().length,0);
  }
 });
+const reopenFixture=(extra={})=>{
+ const r={...manual,status:'completed',email:'guest@example.invalid',table:'B2',secondary:['B3'],note:'High chair',
+  source:'online',at:at(190),smsRevisionAt:at(180),completedAt:at(25),updatedAt:at(25),partyId:'former-party',
+  quotaRelease:{at:at(25),partyId:'former-party',previousStatus:'seated',acknowledgements:0},...extra};
+ return {...r,guestReply:{source:'mode-b',revision:require('../dist/reservation-flow.js').revision(r),confirmedAt:at(40)}};
+};
+test('Reopen Reservation is authenticated Owner/Manager only and keeps the booking and SMS history while enabling Last Text',async t=>{
+ const completed=reopenFixture(), cancelled={...completed,status:'cancelled'}, scheduled={...completed,status:'scheduled'}, seated={...completed,status:'seated'};
+ const elapsed={...completed,time:'15:00'}; // Still listed, but already past the booking time at 3:16 PM.
+ const {p,w,d,shared,mock,row,asserts,sends,history}=await setup(t,{manual:completed,cancelled,scheduled,seated,elapsed},9);
+ const button=(id='manual')=>row(id)?.querySelector('[data-res-reopen]');
+ assert(!button());asserts('manual',null);
+ await enterLogRole(p,'Manager');openReservationTab(p);assert(button());assert(!button().disabled);
+ for(const id of ['cancelled','scheduled','seated','elapsed'])assert(!button(id)||button(id).disabled,id+' may not be reopened');
+ const originalButton=button();const beforeCancel=JSON.stringify(shared.data.app.reservations);let confirmation=0;
+ w.confirm=()=>{confirmation++;return false;};button().click();await pause(40);
+ assert.equal(confirmation,1);assert.equal(JSON.stringify(shared.data.app.reservations),beforeCancel);
+ // A stale privileged action must be rejected after the device changes roles.
+ d.getElementById('role').value='Front Host';d.getElementById('role').dispatchEvent(new w.Event('change'));openReservationTab(p);
+ confirmation=0;w.confirm=()=>{confirmation++;return true;};originalButton.click();await pause(40);
+ assert(!button());assert.equal(confirmation,0);assert.equal(JSON.stringify(shared.data.app.reservations),beforeCancel);
+ await enterLogRole(p,'Owner');openReservationTab(p);assert(button());asserts('manual',null);
+ const revision=w.ReservationFlow.revision(completed);
+ const prior={id:'c'.repeat(64),record_id:'manual',kind:'reminder45',revision,status:'sent',created_at:at(45),updated_at:at(44),at:at(44)};
+ mock.jobs.push(prior);
+ history([prior]);
+ const before=clone(shared.data.app.reservations);const live=JSON.stringify(shared.data.app.live),commits=shared.commits.length;
+ const archive=JSON.stringify(shared.data.app.reservationLogDays);
+ confirmation=0;w.confirm=message=>{confirmation++;assert.match(message,/reopen/i);return true;};
+ button().click();
+ await waitFor(()=>shared.data.app.reservations.manual.status==='scheduled','Reopen Reservation saved');
+ await waitFor(()=>row('manual')?.querySelector('.reservation-reply-status')?.textContent==='CONFIRMED','restored confirmed guest');
+ const after=shared.data.app.reservations.manual;
+ assert.equal(confirmation,1);assert.equal(shared.commits.length,commits+1);assert.deepEqual(Object.keys(shared.data.app.reservations),Object.keys(before));
+ for(const field of ['date','time','name','people','phone','email','table','secondary','note','source','at','smsConsent','smsRevisionAt','guestReply'])assert.deepEqual(after[field],completed[field],field);
+ for(const [id,r] of Object.entries(before))if(id!=='manual')assert.deepEqual(shared.data.app.reservations[id],r,id);
+ assert.equal(w.ReservationFlow.revision(after),revision);
+ for(const field of ['partyId','quotaRelease','seatedAt','completedAt','doneAt'])assert.equal(after[field],undefined,field+' cleared on reopen');
+ assert.equal(after.reopenedAt,at(9));assert(after.reopenedPartyIds.includes('former-party'));
+ assert(!button());asserts('manual',2);assert.equal(sends().length,0);
+ assert.equal(JSON.stringify(shared.data.app.live),live);assert.equal(JSON.stringify(shared.data.app.reservationLogDays),archive);
+ const jobs=w.ReservationLog.groupJobs([prior],at(9));
+ const logged=w.ReservationLog.records(shared.data.app.reservations,{},jobs,at(9)).find(item=>item.id==='manual');
+ assert(logged);assert.equal(logged.row.sms,1);assert.match(logged.row.timeline,/Confirmation Text/);assert.match(logged.row.status,/Confirmed/);
+ row('manual').querySelector('[data-res-conversation]').click();
+ await waitFor(()=>d.getElementById('modeBHistory')?.textContent.includes('Confirmation Text'),'same SMS history after Reopen');
+ assert.equal(sends().length,0);assert.equal(JSON.stringify(shared.data.app.live),live);
+ d.getElementById('modeBBack').click();asserts('manual',2);assert.equal(shared.commits.length,commits+1);
+});
+test('Authenticated Manager can reopen a future completed booking without seating or sending an SMS',async t=>{
+ const completed=reopenFixture();
+ const {p,w,shared,row,asserts,sends}=await setup(t,{manual:completed},9);
+ await enterLogRole(p,'Manager');openReservationTab(p);
+ const live=JSON.stringify(shared.data.app.live),commits=shared.commits.length;
+ let confirmations=0;w.confirm=()=>{confirmations++;return true;};
+ row('manual').querySelector('[data-res-reopen]').click();
+ await waitFor(()=>shared.data.app.reservations.manual.status==='scheduled','Manager reopens reservation');
+ await waitFor(()=>row('manual')?.querySelector('.reservation-reply-status')?.textContent==='CONFIRMED','Manager preserves confirmation');
+ assert.equal(confirmations,1);asserts('manual',2);assert.equal(sends().length,0);assert.equal(shared.commits.length,commits+1);
+ assert.equal(JSON.stringify(shared.data.app.live),live);
+});
+test('Reopen Reservation rejects stale booking, revoked access, expired booking and a concurrently linked party without writes',async t=>{
+ const completed=reopenFixture();
+ const {p,w,d,shared,set,row,sends}=await setup(t,{manual:completed},9);
+ await enterLogRole(p,'Manager');openReservationTab(p);
+ const btn=()=>row('manual')?.querySelector('[data-res-reopen]');
+ const db=shared.firebase.apps[0].database();
+ const clickAndWait=async()=>{const action=btn();assert(action&&!action.disabled,'Reopen enabled');action.click();await pause(100);};
+ const baseline=()=>({commits:shared.commits.length,data:JSON.stringify(shared.data.app.reservations),live:JSON.stringify(shared.data.app.live)});
+ const unchanged=before=>{assert.equal(shared.commits.length,before.commits);assert.equal(JSON.stringify(shared.data.app.reservations),before.data);assert.equal(JSON.stringify(shared.data.app.live),before.live);assert.equal(sends().length,0);};
+ let before=baseline();
+ w.confirm=()=>{void set('manual',{...completed,note:'Other device update',updatedAt:at(9)});return true;};
+ await clickAndWait();
+ assert.equal(shared.data.app.reservations.manual.status,'completed');
+ assert.equal(shared.data.app.reservations.manual.note,'Other device update');
+ assert.equal(shared.commits.length,before.commits);assert.equal(JSON.stringify(shared.data.app.live),before.live);assert.equal(sends().length,0);
+ await set('manual',completed);await waitFor(()=>row('manual')?.textContent.includes('High chair'),'reset original detail');
+ before=baseline();
+ w.confirm=()=>{d.getElementById('logout').click();return true;};
+ await clickAndWait();unchanged(before);
+ await enterLogRole(p,'Manager');openReservationTab(p);
+ before=baseline();
+ w.confirm=()=>{w.Date.now=()=>anchor;w.FZHostApp.connection.now=()=>anchor;return true;};
+ await clickAndWait();unchanged(before);
+ w.dispatchEvent(new w.Event('focus'));await pause(30);
+ assert(!btn()||btn().disabled,'Expired booking must not be reopenable');
+ w.Date.now=()=>at(9);w.FZHostApp.connection.now=()=>at(9);w.dispatchEvent(new w.Event('focus'));
+ await waitFor(()=>btn()&&!btn().disabled,'booking time reset for concurrency fixture');
+ // Seat an unrelated party, then deliberately link it to the completed reservation during confirmation.
+ await w.FZHostApp.send('SEAT',{table:'B2',rowId:'aj',people:6,secondary:[]});
+ await waitFor(()=>shared.data.app.floorRotation?.revision===shared.data.app.live.revision,'legitimate seating mirror settled before rejection baseline');
+ const partyId=shared.data.app.live.tables.B2.partyId;
+ assert(partyId);const live=clone(shared.data.app.live);
+ live.parties[partyId].reservationId='manual';
+ before=baseline();
+ w.confirm=()=>{void db.ref('app/live').set(live);return true;};
+ await clickAndWait();
+ assert.equal(shared.data.app.reservations.manual.status,'completed');assert.equal(JSON.stringify(shared.data.app.reservations),before.data);assert.equal(JSON.stringify(shared.data.app.live),JSON.stringify(live));
+ assert.equal(shared.commits.length,before.commits,JSON.stringify(shared.commits));assert.equal(sends().length,0);
+});
+for(const release of ['ready','delete']){
+ test('Reopen Reservation blocks old '+(release==='ready'?'RESTORE_READY':'UNDO')+' while new seating and unrelated Undo work',async t=>{
+  const scheduled={...manual,status:'scheduled'};
+  const {p,w,shared,row,sends}=await setup(t,{manual:scheduled},9);
+  const V=w.FZHostApp,db=shared.firebase.apps[0].database();
+  await V.send('SEAT',{table:'B2',rowId:'aj',people:6,secondary:[],reservationId:'manual'});
+  const oldId=shared.data.app.live.tables.B2.partyId;assert(oldId);
+  assert.equal(shared.data.app.reservations.manual.status,'seated');
+  const released=release==='ready'?await V.send('STATUS',{table:'B2',status:'ready',partyId:oldId}):await V.send('DELETE',{table:'B2',partyId:oldId});
+  assert.equal(shared.data.app.live.tables.B2.status,'ready');assert.equal(shared.data.app.reservations.manual.status,'completed');
+  await enterLogRole(p,'Manager');openReservationTab(p);w.confirm=()=>true;row('manual').querySelector('[data-res-reopen]').click();
+  await waitFor(()=>shared.data.app.reservations.manual.status==='scheduled','accidentally completed booking reopened');
+  assert(shared.data.app.reservations.manual.reopenedPartyIds.includes(oldId));
+  const oldAction=()=>release==='ready'?V.send('RESTORE_READY',{rowId:'aj',entryId:oldId}):V.send('UNDO',{undoId:released.id});
+  const rejectWithoutMutation=async()=>{
+   const before=JSON.stringify(shared.data.app),commits=shared.commits.length;
+   await assert.rejects(oldAction(),/reservation|reopen/i);
+   assert.equal(JSON.stringify(shared.data.app),before);assert.equal(shared.commits.length,commits);assert.equal(sends().length,0);
+  };
+  await rejectWithoutMutation();
+  // Legacy rotation and Undo entries may omit the reservationId; the reopened
+  // party marker must still route the old command through the atomic guard.
+  const legacy=clone(shared.data.app.live);
+  if(release==='ready')delete legacy.shifts.PM.rows.find(r=>r.id==='aj').entries.find(e=>e.id===oldId).reservationId;
+  else{
+   delete legacy.undo[released.id].party.reservationId;delete legacy.undo[released.id].entry.reservationId;
+  }
+  legacy.revision++;await db.ref('app/live').set(legacy);await waitFor(()=>V.state.revision===legacy.revision,'legacy Floor entry synced');
+  await rejectWithoutMutation();
+  // A new intentional reservation seating must not be blocked by the marker.
+  await V.send('SEAT',{table:'B2',rowId:'aj',people:6,secondary:[],reservationId:'manual',confirmedRiskIds:[oldId]});
+  const newId=shared.data.app.live.tables.B2.partyId;
+  assert(newId&&newId!==oldId);assert.equal(shared.data.app.reservations.manual.status,'seated');assert.equal(shared.data.app.reservations.manual.partyId,newId);
+  assert(shared.data.app.reservations.manual.reopenedPartyIds.includes(oldId));assert.equal(sends().length,0);
+  // Unrelated table/party Undo continues to operate normally.
+  await V.send('SEAT',{table:'B3',rowId:'aj',people:2,secondary:[],confirmedRiskIds:[newId,oldId]});
+  const unrelated=shared.data.app.live.tables.B3.partyId;
+  const deletion=await V.send('DELETE',{table:'B3',partyId:unrelated});
+  await V.send('UNDO',{undoId:deletion.id});assert.equal(shared.data.app.live.tables.B3.partyId,unrelated);
+  assert.equal(shared.data.app.reservations.manual.partyId,newId);assert.equal(sends().length,0);
+ });
+}
 test('Reservation auto-hide is a read-only one-hour cutoff with confirmed Last Text, operational filters and log history intact',async t=>{
  const historyGuest={...manual,name:'Prior date guest',date:'2026-12-28'};
  const future={...web,name:'Later guest',time:'19:00'};
