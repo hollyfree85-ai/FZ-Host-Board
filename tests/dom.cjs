@@ -94,7 +94,7 @@ test('Confirmed seating needs no immediate host acknowledgement',async()=>{const
 test('Choosing a formation immediately shares unassigned section positions without creating server rows',async()=>{const shared=fixture();shared.data.app.live=C.initial(shared.data.app.config,NOW);const a=await page(shared),b=await page(shared);try{const d=a.w.document;a.w.FZHostApp.operation('setup');const picker=d.getElementById('setupFormation'),form=Object.keys(shared.data.app.config.formations)[0];picker.value=form;picker.dispatchEvent(new a.w.Event('change'));await waitFor(()=>b.w.FZHostApp.state.shifts.PM.formation===form&&!a.w.FZHostApp.connection.busy,'formation synced');const board=b.w.FZHostApp.state.shifts.PM;assert.equal(board.rows.length,0);assert.equal(Object.keys(board.assignments).length,0);for(const [section,tables]of Object.entries(shared.data.app.config.formations[form])){assert(b.w.document.querySelector('[data-section-label="'+section+'"]'),'section '+section);assert.match(b.w.document.querySelector('[data-section-label="'+section+'"] .section-server').textContent,/NOT ASSIGNED/);for(const id of tables)assert.equal(b.w.document.querySelector('[data-table="'+id+'"]').dataset.section,section);}assert.equal(b.w.FZHostApp.state.shifts.AM.formation,'');assert.deepEqual(a.errors,[]);assert.deepEqual(b.errors,[]);}finally{a.dom.window.close();b.dom.window.close();}});
 
 
-test('Waiting List in Guests follows Floor, saves name and phone across devices, previews SMS, archives seated and cancelled parties',async()=>{const shared=fixture(),a=await page(shared),b=await page(shared);try{const d=a.w.document;assert.deepEqual([...d.querySelectorAll('nav [data-pane]:not([hidden])')].map(x=>x.dataset.pane),['board','floor','waiting','messages','settings']);d.querySelector('[data-pane="waiting"]').click();assert(d.getElementById('waiting').classList.contains('active'));d.getElementById('waitingName').value='Eunice';d.getElementById('waitingPhone').value='2565550100';d.getElementById('waitingGuests').value='7';d.getElementById('waitingForm').dispatchEvent(new a.w.Event('submit',{bubbles:true,cancelable:true}));await waitFor(()=>Object.keys(b.w.FZHostApp.state.waiting||{}).length===1&&!a.w.FZHostApp.connection.busy,'waiting synced');assert.match(b.w.document.getElementById('waitingRows').textContent,/Eunice/);assert.match(b.w.document.getElementById('waitingRows').textContent,/7 guests/);assert.equal(d.getElementById('waitingName').value,'');d.querySelector('[data-wait-text]').click();assert.match(d.getElementById('waitingSms').getAttribute('href'),/^sms:\+12565550100/);assert.match(d.getElementById('waitingMessage').value,/your table is ready/i);assert.match(d.getElementById('modalBody').textContent,/cannot confirm delivery/);d.getElementById('modalClose').click();assert.match(d.getElementById('waitingRows').textContent,/#001/);d.querySelector('[data-wait-finish][data-status="seated"]').click();await waitFor(()=>Object.keys(b.w.FZHostApp.state.waiting||{}).length===0&&!a.w.FZHostApp.connection.busy,'seated archived');assert.equal(Object.values(b.w.FZHostApp.state.waitingHistory)[0].status,'seated');d.getElementById('waitingName').value='Second Guest';d.getElementById('waitingPhone').value='2565550102';d.getElementById('waitingForm').dispatchEvent(new a.w.Event('submit',{bubbles:true,cancelable:true}));await waitFor(()=>Object.keys(b.w.FZHostApp.state.waiting||{}).length===1&&!a.w.FZHostApp.connection.busy,'second guest');assert.match(d.getElementById('waitingRows').textContent,/#002/);d.querySelector('[data-wait-finish][data-status="cancelled"]').click();await waitFor(()=>Object.keys(b.w.FZHostApp.state.waiting||{}).length===0&&!a.w.FZHostApp.connection.busy,'cancelled archived');assert.equal(Object.values(b.w.FZHostApp.state.waitingHistory).find(r=>r.name==='Second Guest').status,'cancelled');assert.deepEqual(a.errors,[]);assert.deepEqual(b.errors,[]);}finally{a.dom.window.close();b.dom.window.close();}});
+test('Waiting List in Guests follows Floor, saves name and phone across devices, does not open Messages while disconnected, archives seated and cancelled parties',async()=>{const shared=fixture(),a=await page(shared),b=await page(shared);try{const d=a.w.document;assert.deepEqual([...d.querySelectorAll('nav [data-pane]:not([hidden])')].map(x=>x.dataset.pane),['board','floor','waiting','messages','settings']);d.querySelector('[data-pane="waiting"]').click();assert(d.getElementById('waiting').classList.contains('active'));d.getElementById('waitingName').value='Eunice';d.getElementById('waitingPhone').value='2565550100';d.getElementById('waitingGuests').value='7';d.getElementById('waitingForm').dispatchEvent(new a.w.Event('submit',{bubbles:true,cancelable:true}));await waitFor(()=>Object.keys(b.w.FZHostApp.state.waiting||{}).length===1&&!a.w.FZHostApp.connection.busy,'waiting synced');assert.match(b.w.document.getElementById('waitingRows').textContent,/Eunice/);assert.match(b.w.document.getElementById('waitingRows').textContent,/7 guests/);assert.equal(d.getElementById('waitingName').value,'');d.querySelector('[data-wait-text]').click();await waitFor(()=>d.getElementById('toast').textContent.includes('SMS NOT CONNECTED'),'disconnected SMS feedback');assert(!d.getElementById('waitingSms'));assert(!d.getElementById('modal').open);assert.match(d.getElementById('waitingRows').textContent,/#001/);d.querySelector('[data-wait-finish][data-status="seated"]').click();await waitFor(()=>Object.keys(b.w.FZHostApp.state.waiting||{}).length===0&&!a.w.FZHostApp.connection.busy,'seated archived');assert.equal(Object.values(b.w.FZHostApp.state.waitingHistory)[0].status,'seated');d.getElementById('waitingName').value='Second Guest';d.getElementById('waitingPhone').value='2565550102';d.getElementById('waitingForm').dispatchEvent(new a.w.Event('submit',{bubbles:true,cancelable:true}));await waitFor(()=>Object.keys(b.w.FZHostApp.state.waiting||{}).length===1&&!a.w.FZHostApp.connection.busy,'second guest');assert.match(d.getElementById('waitingRows').textContent,/#002/);d.querySelector('[data-wait-finish][data-status="cancelled"]').click();await waitFor(()=>Object.keys(b.w.FZHostApp.state.waiting||{}).length===0&&!a.w.FZHostApp.connection.busy,'cancelled archived');assert.equal(Object.values(b.w.FZHostApp.state.waitingHistory).find(r=>r.name==='Second Guest').status,'cancelled');assert.deepEqual(a.errors,[]);assert.deepEqual(b.errors,[]);}finally{a.dom.window.close();b.dom.window.close();}});
 
 
 
@@ -141,25 +141,57 @@ test('60, 30 and 15 minute alerts each appear once and wake-up does not add a te
   p.w.dispatchEvent(new p.w.Event('focus'));assert.equal(d.querySelectorAll('.reservation-flow-alert').length,1);
   card.querySelector('[data-ack]').click();
   p.w.FZHostApp.connection.now=()=>NOW+50*60000;d.dispatchEvent(new p.w.Event('visibilitychange'));assert.equal(d.querySelector('.reservation-flow-alert'),null);assert.equal(shared.commits.length,0);assert.deepEqual(p.errors,[]);
- }finally{p.dom.window.close();}
+ }finally{await pause(50);p.dom.window.close();}
 });
 
-test('each reservation row offers a saved-number text reminder with editable preview and no send or delivery claim',async()=>{
- const shared=fixture(),record={name:'Hailey & family',date:'2026-10-25',time:'18:30',people:8,phone:'(256) 555-0123'};shared.data.app.reservations={text:record,missing:{...record,name:'Email Only',phone:''}};
- const p=await page(shared);try{const d=p.w.document;let copied='';Object.defineProperty(p.w.navigator,'clipboard',{value:{writeText:async value=>{copied=value;}}});p.w.FZHostApp.operation('reservations');
-  assert.equal(d.querySelectorAll('[data-res-text]').length,2);assert(d.querySelector('[data-res-text="missing"]').disabled);d.querySelector('[data-res-text="text"]').click();
-  const body=d.getElementById('reservationMessage'),link=d.getElementById('reservationSms');assert.match(body.value,/Hailey & family/);assert.match(body.value,/8 guests.*Oct 25, 2026.*6:30 PM/);assert.match(link.getAttribute('href'),/^sms:\+12565550123\?body=/);assert.equal(decodeURIComponent(link.getAttribute('href').split('body=')[1]),body.value);assert.match(d.getElementById('modalBody').textContent,/press Send in Messages/);assert.match(d.getElementById('modalBody').textContent,/cannot confirm delivery/);
-  body.value+=' Please arrive together.';body.dispatchEvent(new p.w.Event('input'));assert.equal(decodeURIComponent(link.getAttribute('href').split('body=')[1]),body.value);d.getElementById('copyReservationMessage').click();await waitFor(()=>copied===body.value,'copied reminder');assert.equal(shared.commits.length,0);assert.equal(shared.data.app.reservations.text.status,undefined);assert.deepEqual(p.errors,[]);
+async function connectMockSms(p,{online=true}={}){
+ const d=p.w.document,calls=[],jobs=[];
+ p.w.fetch=async(url,init)=>{
+  const action=String(url).split('/api/mode-b/')[1];
+  if(!action)return {ok:true,json:async()=>({databaseURL:'https://fixture.test',path:'app'})};
+  const payload=JSON.parse(init.body);calls.push({action,payload});
+  if(action==='host/state')return {ok:true,json:async()=>({online,jobs:clone(jobs),messages:[]})};
+  if(action==='host/send'){
+   if(!online)return {ok:false,json:async()=>({error:'Motorola gateway is offline'})};
+   const existing=jobs.find(j=>j.record_id===payload.id&&j.kind===payload.kind);
+   const job=existing||{id:'job-'+jobs.length,record_id:payload.id,kind:payload.kind,revision:payload.expectedRevision,status:'queued'};
+   if(!existing)jobs.push(job);
+   return {ok:true,json:async()=>({id:job.id,status:job.status})};
+  }
+  return {ok:false,json:async()=>({error:'Unexpected mock route'})};
+ };
+ d.getElementById('modeBStatus').click();d.getElementById('modeBKey').value='test-only-key-00000000000000000000000';d.getElementById('modeBConnect').click();
+ await waitFor(()=>d.getElementById('modeBConnectionStatus').textContent.includes('CONNECTED'),'mock SMS connected');
+ d.getElementById('modalClose').click();
+ await pause(120); // let normal role-entry operations settle before SMS assertions
+ return {calls,jobs};
+}
+test('reservation text stays within FZ Board, uses prefilled message and sends exactly once',async()=>{
+ const shared=fixture(),record={name:'Hailey & family',date:shared.data.app.live.day,time:'18:30',people:8,phone:'(256) 555-0123',smsConsent:{phone:'+12565550123',at:NOW-1000}};shared.data.app.reservations={text:record,missing:{...record,name:'Email Only',phone:''}};
+ const p=await page(shared);try{const d=p.w.document;d.querySelector('[data-entry-role="Front Host"]').click();const mock=await connectMockSms(p);const baseline=shared.commits.length;p.w.FZHostApp.operation('reservations');
+  assert(d.querySelector('[data-res-text="missing"]').disabled);d.querySelector('[data-res-text="text"]').click();
+  const body=d.getElementById('modeBReplyBody');assert.match(body.value,/Hailey & family/);assert.match(body.value,/8 guests/);assert.equal(d.querySelector('#modalBody a[href^="sms:"]'),null);assert.equal(d.querySelector('#modalBody a[href*="messages.google.com"]'),null);
+  body.value+=' Please arrive together.';const send=d.getElementById('modeBReplySend');send.click();send.click();
+  await waitFor(()=>d.getElementById('reservationList'),'return to reservations');
+  const sent=mock.calls.filter(c=>c.action==='host/send');assert.equal(sent.length,1);assert.equal(sent[0].payload.id,'text');assert.match(sent[0].payload.body,/arrive together/);assert.equal(sent[0].payload.kind,'reply');assert.match(sent[0].payload.expectedRevision,/12565550123/);assert.equal(shared.commits.length,baseline);assert.deepEqual(p.errors,[]);
  }finally{p.dom.window.close();}
 });
-
-test('reservation reminder uses iPad SMS syntax and blocks a stale recipient before opening Messages',async()=>{
- const shared=fixture(),record={name:'Guest',date:'2026-10-25',time:'18:30',people:8,phone:'2565550123'};shared.data.app.reservations={text:record};const p=await page(shared);
- try{const d=p.w.document;Object.defineProperty(p.w.navigator,'platform',{value:'MacIntel'});Object.defineProperty(p.w.navigator,'maxTouchPoints',{value:5});p.w.FZHostApp.operation('reservations');d.querySelector('[data-res-text="text"]').click();const link=d.getElementById('reservationSms');assert.match(link.getAttribute('href'),/^sms:\+12565550123&body=/);
-  await shared.firebase.apps[0].database().ref('app/reservations/text').set({...record,phone:'2565550199',updatedAt:NOW});await pause(30);const click=new p.w.MouseEvent('click',{bubbles:true,cancelable:true});link.dispatchEvent(click);assert(click.defaultPrevented);assert(d.getElementById('reservationList'));assert.equal(d.getElementById('reservationSms'),null);assert.equal(shared.commits.length,0);assert.deepEqual(p.errors,[]);
+test('reservation SMS refuses stale guest details without launching any messaging app',async()=>{
+ const shared=fixture(),record={name:'Guest',date:shared.data.app.live.day,time:'18:30',people:8,phone:'2565550123'};shared.data.app.reservations={text:record};const p=await page(shared);
+ try{const d=p.w.document;d.querySelector('[data-entry-role="Front Host"]').click();const mock=await connectMockSms(p);const baseline=shared.commits.length;p.w.FZHostApp.operation('reservations');d.querySelector('[data-res-text="text"]').click();
+  await shared.firebase.apps[0].database().ref('app/reservations/text').set({...record,phone:'2565550199',updatedAt:NOW});await pause(30);d.getElementById('modeBReplySend').click();assert(d.getElementById('reservationList'));assert.match(d.getElementById('toast').textContent,/Reservation changed/);assert.equal(mock.calls.filter(c=>c.action==='host/send').length,0);assert.equal(shared.commits.length,baseline);assert.deepEqual(p.errors,[]);
  }finally{p.dom.window.close();}
 });
-
+test('waiting bell submits one request in place; queued is not sent; only gateway result changes status',async()=>{
+ const shared=fixture();C.addWaiting(shared.data.app.live,{id:'w1',name:'Waiting Guest',phone:'2565550100',people:3,at:NOW},NOW);
+ const p=await page(shared);try{const d=p.w.document;d.querySelector('[data-entry-role="Front Host"]').click();d.querySelector('[data-pane="waiting"]').click();const mock=await connectMockSms(p);const baseline=shared.commits.length;
+  const bell=d.querySelector('[data-wait-text="w1"]');bell.click();bell.click();
+  await waitFor(()=>d.getElementById('waitingRows').textContent.includes('SMS QUEUED'),'queued status');
+  assert.equal(mock.calls.filter(c=>c.action==='host/send').length,1);assert(!d.getElementById('modal').open);assert(d.querySelector('[data-wait-text="w1"]').disabled);assert(!d.getElementById('waitingRows').textContent.includes('SMS SENT'));
+  mock.jobs[0].status='sent';p.w.Date.now=()=>NOW+10000;p.w.dispatchEvent(new p.w.Event('focus'));await waitFor(()=>d.getElementById('waitingRows').textContent.includes('SMS SENT'),'confirmed send result',12000);
+  assert.equal(shared.data.app.live.waiting.w1.done,undefined);assert.equal(shared.commits.length,baseline);assert.deepEqual(p.errors,[]);
+ }finally{p.dom.window.close();}
+});
 test('Owner Table Log Book filters source and destination tables, refreshes across devices, and never logs Ready or Reserved',async()=>{const shared=fixture(),a=await page(shared),b=await page(shared);try{const d=a.w.document,V=a.w.FZHostApp,W=b.w.FZHostApp;await V.handleVoiceCommand('buka');await enterLogRole(a,'Owner');assert(!d.querySelector('[data-op="tableHistory"]').hidden);V.operation('tableHistory');assert.equal(d.getElementById('modalTitle').textContent,'Table Log Book');assert.match(d.getElementById('tableHistoryRows').textContent,/No recorded activity/);const writes=shared.commits.length;d.getElementById('historyTable').value='B2';d.getElementById('historyTable').dispatchEvent(new a.w.Event('change'));assert.equal(shared.commits.length,writes);await W.send('SEAT',{table:'B2',rowId:'aj',people:2,secondary:[]});await waitFor(()=>d.querySelector('[data-history-action="SEATED"]'),'live seating history');assert.equal(d.getElementById('historyTable').value,'B2');assert.match(d.getElementById('tableHistoryRows').textContent,/A.J./);await W.send('MOVE',{table:'B2',target:'B3',rowId:'bar',secondary:[]});await waitFor(()=>d.querySelector('[data-history-action="MOVED"]'),'live move history');assert.match(d.getElementById('tableHistoryRows').textContent,/B2 → B3/);assert.match(d.getElementById('tableHistoryRows').textContent,/A.J. → Kibbler/);d.getElementById('historyTable').value='B3';d.getElementById('historyTable').dispatchEvent(new a.w.Event('change'));assert.equal(d.querySelectorAll('.table-history-event').length,1);await W.send('PEOPLE',{table:'B3',people:4});await waitFor(()=>d.querySelector('[data-history-action="PEOPLE_CHANGED"]'),'guest count history');assert.match(d.getElementById('tableHistoryRows').textContent,/2 → 4/);await W.send('STATUS',{table:'B3',status:'ready'});await W.send('TABLE_HOLD',{table:'B3',reserved:true});assert.equal(d.querySelectorAll('.table-history-event').length,2);d.getElementById('modalClose').click();V.pane('floor');d.querySelector('[data-table="B3"]').click();d.getElementById('tableHistoryAction').click();assert.equal(d.getElementById('historyTable').value,'B3');assert.equal(d.getElementById('tableDialog').open,false);assert.equal(d.getElementById('modal').open,true);assert.deepEqual(a.errors,[]);assert.deepEqual(b.errors,[]);}finally{await pause(40);a.dom.window.close();b.dom.window.close();}});
 
 async function enterLogRole(p,value){const d=p.w.document;d.querySelector('[data-entry-role="'+value+'"]').click();if(d.getElementById('firstPasswordForm')){d.getElementById('firstPassword').value='TestingOnly123';d.getElementById('firstPasswordConfirm').value='TestingOnly123';d.getElementById('firstPasswordForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));}else{d.getElementById('managerPassword').value='TestingOnly123';d.getElementById('roleForm').dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));}await waitFor(()=>d.getElementById('role').value===value&&!d.getElementById('modal').open,value+' login');}
@@ -1098,6 +1130,139 @@ test('Formation & Servers clears saved S3 with the blank choice and keeps Ukie i
 test('Mode B exposes one Send SMS for 45-minute reservation and preserves old reminder cards',async()=>{
  const shared=fixture(),date=shared.data.app.live.day;shared.data.app.reservations={mode:{name:'Mode B Guest',date,time:'17:45',people:6,phone:'2565550101',status:'scheduled',smsConsent:{phone:'+12565550101',at:NOW-100000}}};
  const p=await page(shared);try{const d=p.w.document;d.querySelector('[data-entry-role="Front Host"]').click();p.w.dispatchEvent(new p.w.Event('focus'));await waitFor(()=>[...d.querySelectorAll('[data-mb-key]')].some(n=>n.textContent.includes('45 MINUTES')),'45 minute alert');
- const card=[...d.querySelectorAll('[data-mb-key]')].find(n=>n.textContent.includes('45 MINUTES'));assert.equal(card.querySelectorAll('button').length,1);assert.equal(card.querySelector('button').textContent,'SEND SMS');assert([...d.querySelectorAll('[data-alert-key]')].some(n=>n.textContent.includes('RESERVATION IN 1 HOUR')));card.querySelector('button').click();assert.match(d.getElementById('waitingMessage').value,/reply CONFIRM/);assert.match(d.getElementById('modalBody').textContent,/GOOGLE MESSAGES WEB/);assert.equal(shared.commits.length,0);assert.deepEqual(p.errors,[]);
+ await pause(100);const baseline=shared.commits.length;const card=[...d.querySelectorAll('[data-mb-key]')].find(n=>n.textContent.includes('45 MINUTES'));assert.equal(card.querySelectorAll('button').length,1);assert.equal(card.querySelector('button').textContent,'SEND SMS');assert([...d.querySelectorAll('[data-alert-key]')].some(n=>n.textContent.includes('RESERVATION IN 1 HOUR')));card.querySelector('button').click();await waitFor(()=>d.getElementById('toast').textContent.includes('SMS NOT CONNECTED'),'disconnected SMS feedback');assert(!d.getElementById('modal').open);assert(!d.getElementById('waitingMessage'));assert.equal(shared.commits.length,baseline);assert.deepEqual(p.errors,[]);
  }finally{await pause(50);p.dom.window.close();}
+});
+
+test('45 and 10 minute SMS actions queue directly without extra modal, even on repeated taps',async()=>{
+ const shared=fixture(),date=shared.data.app.live.day;shared.data.app.reservations={mode:{name:'Mode B Guest',date,time:'17:45',people:6,phone:'2565550101',status:'scheduled',smsConsent:{phone:'+12565550101',at:NOW-100000}}};
+ const p=await page(shared);try{const d=p.w.document;d.querySelector('[data-entry-role="Front Host"]').click();const mock=await connectMockSms(p);const baseline=shared.commits.length;p.w.dispatchEvent(new p.w.Event('focus'));const first=[...d.querySelectorAll('[data-mb-key]')].find(n=>n.textContent.includes('45 MINUTES'));const button=first.querySelector('button');button.click();button.click();await waitFor(()=>mock.jobs.length===1,'45 minute queued');assert.equal(mock.jobs[0].kind,'reminder45');assert(!d.getElementById('modal').open);assert.equal(mock.calls.filter(c=>c.action==='host/send').length,1);
+ p.w.FZHostApp.connection.now=()=>NOW+35*60000;p.w.dispatchEvent(new p.w.Event('focus'));const second=[...d.querySelectorAll('[data-mb-key]')].find(n=>n.textContent.includes('10 MINUTES'));second.querySelector('button').click();await waitFor(()=>mock.jobs.length===2,'10 minute queued');assert.equal(mock.jobs[1].kind,'reminder10');assert(!d.getElementById('modal').open);assert.equal(shared.commits.length,baseline);assert.deepEqual(p.errors,[]);
+ }finally{await pause(50);p.dom.window.close();}
+});
+
+test('connected tablet with offline Motorola stays on waiting list and never pretends SMS was sent',async()=>{
+ const shared=fixture();C.addWaiting(shared.data.app.live,{id:'w1',name:'Waiting Guest',phone:'2565550100',people:3,at:NOW},NOW);
+ const p=await page(shared);try{const d=p.w.document;d.querySelector('[data-entry-role="Front Host"]').click();d.querySelector('[data-pane="waiting"]').click();const mock=await connectMockSms(p,{online:false});
+ d.querySelector('[data-wait-text="w1"]').click();await waitFor(()=>d.getElementById('toast').textContent.includes('offline'),'offline feedback');assert.equal(mock.jobs.length,0);assert(!d.getElementById('modal').open);assert(!d.getElementById('waitingRows').textContent.includes('SMS SENT'));assert(!d.querySelector('[data-wait-text="w1"]').disabled);
+ }finally{await pause(50);p.dom.window.close();}
+});
+
+test('SMS pairing needs a verified offline host and one explicit tap; online and logout clear the code',async()=>{
+ const p=await page(fixture());
+ try{
+  const d=p.w.document;
+  d.querySelector('[data-entry-role="Front Host"]').click();
+  d.querySelector('[data-pane="waiting"]').click();
+  const actions=[];let online=false;
+  p.w.fetch=async(url,init)=>{
+   const action=String(url).split('/api/mode-b/')[1];
+   if(!action)return {ok:true,json:async()=>({})};
+   actions.push({action,auth:init.headers.Authorization,body:JSON.parse(init.body)});
+   if(init.headers.Authorization!=='Bearer accepted-host-key')return {ok:false,status:401,json:async()=>({error:'Unauthorized'})};
+   if(action==='host/state')return {ok:true,json:async()=>({online,jobs:[],messages:[]})};
+   if(action==='host/pair')return {ok:true,json:async()=>({code:'00706439',until:NOW+600000})};
+   throw Error('Unexpected SMS request');
+  };
+  d.getElementById('modeBStatus').click();
+  const pair=d.getElementById('modeBPair'),key=d.getElementById('modeBKey'),connect=d.getElementById('modeBConnect');
+  assert(pair.hidden);pair.click();assert.equal(actions.length,0);
+  key.value='wrong';connect.click();
+  await waitFor(()=>d.getElementById('modeBConnectionStatus').textContent==='Unauthorized','invalid key feedback');
+  assert(pair.hidden);assert.equal(p.w.sessionStorage.getItem('fz_mode_b_host_key'),null);
+  key.value='  accepted-host-key  ';connect.click();
+  await waitFor(()=>!pair.hidden,'authorized pairing available');
+  assert.equal(actions.filter(x=>x.action==='host/pair').length,0);
+  assert.equal(p.w.sessionStorage.getItem('fz_mode_b_host_key'),'accepted-host-key');
+  pair.click();pair.click();
+  const out=d.getElementById('modeBPairCode');await waitFor(()=>!out.hidden,'pairing code visible');
+  assert.match(out.textContent,/00706439/);assert.equal(key.value,'');
+  assert.deepEqual(actions.filter(x=>x.action==='host/pair'),[{action:'host/pair',auth:'Bearer accepted-host-key',body:{}}]);
+  online=true;p.w.Date.now=()=>NOW+10000;p.w.dispatchEvent(new p.w.Event('focus'));
+  await waitFor(()=>pair.hidden&&out.hidden&&out.textContent==='','online clears pairing code');
+  assert.match(d.getElementById('modeBConnectionStatus').textContent,/MOTOROLA ONLINE/);
+  pair.click();assert.equal(actions.filter(x=>x.action==='host/pair').length,1);
+  d.getElementById('logout').click();assert.equal(p.w.sessionStorage.getItem('fz_mode_b_host_key'),null);
+  assert.equal(d.getElementById('modeBStatus').textContent,'SMS · CONNECT');assert.equal(d.getElementById('modeBPairCode'),null);
+  assert.deepEqual(p.errors,[]);
+ }finally{p.dom.window.close();}
+});
+
+test('SMS pairing cannot authorize a tablet after logout while host state is in flight',async()=>{
+ const p=await page(fixture());
+ try{
+  const d=p.w.document;
+  d.querySelector('[data-entry-role="Front Host"]').click();
+  let finish;
+  p.w.fetch=async url=>String(url).endsWith('host/state')?new Promise(resolve=>{finish=resolve;}):{ok:true,json:async()=>({})};
+  d.getElementById('modeBStatus').click();
+  d.getElementById('modeBKey').value='late-key';d.getElementById('modeBConnect').click();
+  await waitFor(()=>finish,'mock verification started');
+  d.getElementById('logout').click();
+  finish({ok:true,json:async()=>({online:false,jobs:[],messages:[]})});await pause(20);
+  assert.equal(p.w.sessionStorage.getItem('fz_mode_b_host_key'),null);
+  assert.equal(d.getElementById('modeBStatus').textContent,'SMS · CONNECT');assert.equal(d.getElementById('modeBPair'),null);
+  assert.deepEqual(p.errors,[]);
+ }finally{await pause(70);p.dom.window.close();}
+});
+
+test('Guests reservation row and reminder alert share one direct request, with waiting list independent',async()=>{
+ const shared=fixture(),date=shared.data.app.live.day;
+ const guest={name:'Reminder Guest',date,time:'17:45',people:6,phone:'2565550101',status:'scheduled',smsConsent:{phone:'+12565550101',at:NOW-100000}};
+ shared.data.app.reservations={r:guest};
+ C.addWaiting(shared.data.app.live,{id:'w',name:'Other Guest',phone:'2565550102',people:3,at:NOW},NOW);
+ const p=await page(shared);
+ try{
+  const d=p.w.document;d.querySelector('[data-entry-role="Front Host"]').click();d.querySelector('[data-pane="waiting"]').click();
+  const mock=await connectMockSms(p),baseline=shared.commits.length;
+  p.w.dispatchEvent(new p.w.Event('focus'));
+  d.querySelector('[data-wait-text="w"]').click();
+  await waitFor(()=>mock.jobs.length===1,'waiting job');
+  const card=[...d.querySelectorAll('[data-mb-key]')].find(n=>n.textContent.includes('45 MINUTES'));
+  d.querySelector('#waiting [data-op="reservations"]').click();
+  const row=d.querySelector('[data-res-text="r"]');
+  row.click();card.querySelector('button').click();row.click();
+  await waitFor(()=>mock.jobs.length===2,'reservation job');
+  assert(d.getElementById('reservationList'));assert(!d.getElementById('modeBReplyBody'));
+  assert.deepEqual(mock.calls.filter(c=>c.action==='host/send').map(c=>[c.payload.id,c.payload.kind]),[['w','wait'],['r','reminder45']]);
+  assert.equal(mock.jobs[1].revision,p.w.ReservationFlow.revision(guest));
+  assert.equal(shared.commits.length,baseline);assert.deepEqual(p.errors,[]);
+ }finally{await pause(50);p.dom.window.close();}
+});
+
+test('lost SMS acknowledgement keeps the bell locked, labels uncertainty and never resends',async()=>{
+ const shared=fixture();
+ C.addWaiting(shared.data.app.live,{id:'wan',name:'Signal Lost',phone:'2565550102',people:3,at:NOW},NOW);
+ const p=await page(shared);
+ try{
+  const d=p.w.document;d.querySelector('[data-entry-role="Front Host"]').click();d.querySelector('[data-pane="waiting"]').click();
+  await connectMockSms(p);const original=p.w.fetch;let sends=0;
+  p.w.fetch=async(url,init)=>{if(String(url).endsWith('host/send')){sends++;throw Error('response lost');}return original(url,init);};
+  d.querySelector('[data-wait-text="wan"]').click();
+  await waitFor(()=>d.getElementById('waitingRows').textContent.includes('CHECK MOTOROLA'),'uncertain job');
+  p.w.Date.now=()=>NOW+10000;p.w.dispatchEvent(new p.w.Event('focus'));await pause(40);
+  p.w.FZHostApp.connection.status();
+  const bell=d.querySelector('[data-wait-text="wan"]');assert(bell.disabled);bell.click();assert.equal(sends,1);
+  assert(!d.getElementById('waitingRows').textContent.includes('SMS SENT'));assert.deepEqual(p.errors,[]);
+ }finally{p.dom.window.close();}
+});
+
+test('SMS replies appear only for matching numbers today, include cancelled and exclude seated reservations',async()=>{
+ const shared=fixture(),date=shared.data.app.live.day;
+ const guest={name:'Guest',date,time:'19:00',people:6,phone:'2565550101',status:'scheduled',at:NOW-500000};
+ shared.data.app.reservations={active:guest,cancel:{...guest,status:'cancelled',name:'Cancelled guest',phone:'2565550102'},done:{...guest,status:'seated',name:'Seated guest'},deleted:{...guest,status:'deleted',statusBeforeDelete:'scheduled'},old:{...guest,date:'2026-10-20'}};
+ const p=await page(shared);
+ try{
+  const d=p.w.document;d.querySelector('[data-entry-role="Front Host"]').click();await connectMockSms(p);
+  const msg=(id,record,phone,body,received_at=NOW)=>({id,record_ids:[record],alert_ids:[record],phone,body,received_at,classification:'message'});
+  const messages=[msg('ok','active','+12565550101','Correct phone'),msg('cancel','cancel','+12565550102','Cancel question'),msg('seated','done','+12565550101','Ignore seated'),msg('deleted','deleted','+12565550101','Ignore deleted'),msg('changed','active','+12565550103','Ignore previous phone'),msg('old','old','+12565550101','Ignore yesterday'),msg('stale','active','+12565550101','Ignore stale',NOW-86400000)];
+  p.w.fetch=async()=>({ok:true,json:async()=>({online:true,messages,jobs:[]})});
+  p.w.Date.now=()=>NOW+10000;p.w.dispatchEvent(new p.w.Event('focus'));
+  await waitFor(()=>d.querySelectorAll('[data-mb-key^="inbound_"]').length===2,'two eligible SMS replies');
+  const stack=d.getElementById('reservationAlertStack');assert.match(stack.textContent,/Correct phone/);assert.match(stack.textContent,/Cancel question/);assert.doesNotMatch(stack.textContent,/Ignore/);
+  await shared.firebase.apps[0].database().ref('app/reservations/active').set({...guest,phone:'2565550199'});
+  await waitFor(()=>!stack.textContent.includes('Correct phone'),'edited phone no longer matches');
+  p.w.FZHostApp.connection.now=()=>NOW+86400000;p.w.dispatchEvent(new p.w.Event('focus'));
+  assert.equal(d.querySelectorAll('[data-mb-key^="inbound_"]').length,0);assert.deepEqual(p.errors,[]);
+ }finally{p.dom.window.close();}
 });
