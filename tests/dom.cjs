@@ -322,11 +322,12 @@ test('ACCEPT in reservation details seats the exact eleven guests and updates re
  }finally{p.dom.window.close();}
 });
 
-test('reservation DONE completes linked tables and quota on both tablets without deletion prompts',async()=>{
+test('reservation Done button is absent; Floor READY still completes linked tables and quota on both tablets without deletion prompts',async()=>{
  const shared=fixture();shared.data.app.config.formations.test={'2':['B2','B3']};shared.data.app.reservations={q:{name:'Quota Fixture',date:shared.data.app.live.day,time:'18:00',people:6,status:'scheduled'}};
  const a=await page(shared),b=await page(shared);
  try{await a.w.FZHostApp.send('SEAT',{table:'B2',rowId:'aj',people:6,secondary:[],reservationId:'q'});await waitFor(()=>b.w.FZHostApp.state.tables.B2.status==='seated','linked party sync');a.w.FZHostApp.operation('reservations');
-  let calls=0;a.w.confirm=()=>{calls++;return false;};a.w.document.querySelector('[data-res-done="q"]').click();await waitFor(()=>shared.data.app.reservations.q.status==='completed'&&b.w.FZHostApp.state.tables.B2.status==='ready','atomic done');assert.equal(calls,0);assert.equal(shared.data.app.reservations.q.quotaRelease.acknowledgements,0);assert.equal(shared.data.app.live.shifts.PM.rows[0].entries.length,1);assert.equal(Object.keys(shared.data.app.live.parties).length,0);assert.equal(a.w.ReservationQuota.usage(shared.data.app.reservations,shared.data.app.live.day,'18:00').used,0);assert.deepEqual(a.errors,[]);assert.deepEqual(b.errors,[]);
+  assert(a.w.document.querySelector('[data-res-row="q"] [data-res-delete]'));assert.equal(a.w.document.querySelector('[data-res-done="q"]'),null);
+  const partyId=a.w.FZHostApp.state.tables.B2.partyId;let calls=0;a.w.confirm=()=>{calls++;return false;};await a.w.FZHostApp.send('STATUS',{table:'B2',status:'ready',partyId});await waitFor(()=>shared.data.app.reservations.q.status==='completed'&&b.w.FZHostApp.state.tables.B2.status==='ready','atomic Floor READY');assert.equal(calls,0);assert.equal(shared.data.app.reservations.q.quotaRelease.acknowledgements,0);assert.equal(shared.data.app.live.shifts.PM.rows[0].entries.length,1);assert.equal(Object.keys(shared.data.app.live.parties).length,0);assert.equal(a.w.ReservationQuota.usage(shared.data.app.reservations,shared.data.app.live.day,'18:00').used,0);assert.deepEqual(a.errors,[]);assert.deepEqual(b.errors,[]);
  }finally{await pause(40);a.dom.window.close();b.dom.window.close();}
 });
 test('Floor party deletion has no reservation-delete prompts and linked quota still follows Undo',async()=>{
@@ -1426,6 +1427,46 @@ test('Row boundaries, all three stage transition alerts, no automatic sends, his
   assert.equal(row('manual').querySelector('[data-res-conversation]').disabled,false);
   assert.equal(sends().length,0);
  }
+});
+test('Reservation auto-hide is a read-only one-hour cutoff with confirmed Last Text, operational filters and log history intact',async t=>{
+ const historyGuest={...manual,name:'Prior date guest',date:'2026-12-28'};
+ const future={...web,name:'Later guest',time:'19:00'};
+ const {w,d,shared,set,row,asserts,tick,go,sends,alertStages}=await setup(t,{manual,future,historyGuest});
+ await go(45);asserts('manual',1);assert(alertStages().includes(1));
+ const confirmed={...manual,status:'scheduled',guestReply:{source:'mode-b',revision:w.ReservationFlow.revision(manual),confirmedAt:at(44)}};
+ await set('manual',confirmed);await waitFor(()=>row('manual')?.querySelector('.reservation-reply-status')?.textContent==='CONFIRMED','guest confirmed');
+ assert.equal(row('manual').querySelector('[data-res-done]'),null);assert(row('manual').querySelector('[data-res-delete]'));
+ await go(10);asserts('manual',2);assert(alertStages().includes(2));
+ const data=JSON.stringify(shared.data.app.reservations),live=JSON.stringify(shared.data.app.live),commits=shared.commits.length;
+ const cutoff=anchor+60*minute;
+ await tick(cutoff-1);asserts('manual',null);assert(row('future'));assert(!row('historyGuest'));
+ await tick(cutoff);assert.equal(row('manual'),null);assert(row('future'));
+ for(const id of ['onReservationDate','reservationsFromDate','upcomingReservations']){
+  d.getElementById('resDate').value=day;d.getElementById(id).click();
+  assert.equal(row('manual'),null,id);assert(row('future'));assert(!row('historyGuest'));
+ }
+ d.getElementById('resDate').value='2026-12-28';d.getElementById('onReservationDate').click();assert(row('historyGuest'));assert(!row('manual'));
+ d.getElementById('reservationsFromDate').click();assert(row('historyGuest'));assert.equal(row('manual'),null);assert(row('future'));
+ const jobs=w.ReservationLog.groupJobs([{id:'prior-text',record_id:'manual',kind:'reminder45',at:at(45),status:'sent'},{id:'last-text',record_id:'manual',kind:'reminder10',at:at(10),status:'delivered'}],cutoff);
+ const logged=w.ReservationLog.records(shared.data.app.reservations,{},jobs,cutoff).find(r=>r.id==='manual');
+ assert(logged);assert.equal(logged.row.sms,2);assert.match(logged.row.timeline,/Confirmation Text/);assert.match(logged.row.timeline,/Last Text/);assert.match(logged.row.status,/Confirmed/);
+ assert.equal(JSON.stringify(shared.data.app.reservations),data);assert.equal(JSON.stringify(shared.data.app.live),live);assert.equal(shared.commits.length,commits);assert.equal(sends().length,0);
+});
+test('Reservation row auto-hide expires on its timer while preserving draft edits until cancel',async t=>{
+ const {w,d,shared,row,tick}=await setup(t,{manual,web});
+ const cutoff=anchor+60*minute;
+ await tick(cutoff-1500);
+ row('manual').querySelector('[data-res-edit]').click();const input=row('manual').querySelector('[data-res-field=name]');
+ input.value='Draft at expiry';input.focus();
+ const data=JSON.stringify(shared.data.app.reservations),live=JSON.stringify(shared.data.app.live),commits=shared.commits.length;
+ const start=Date.now();const now=cutoff-1100;
+ w.Date.now=()=>now+Date.now()-start;w.FZHostApp.connection.now=()=>w.Date.now();
+ w.dispatchEvent(new w.Event('focus'));
+ assert(row('web'));
+ await waitFor(()=>!row('web'),'automatically hide expired nonediting reservation',5000);
+ assert(row('manual'));assert(row('manual').classList.contains('editing'));assert.equal(input.value,'Draft at expiry');assert.equal(d.activeElement,input);
+ row('manual').querySelector('[data-res-cancel]').click();assert.equal(row('manual'),null);
+ assert.equal(JSON.stringify(shared.data.app.reservations),data);assert.equal(JSON.stringify(shared.data.app.live),live);assert.equal(shared.commits.length,commits);
 });
 test('Online and phone use equal windows and require valid consent, current date, active booking and valid phone',async t=>{
  const records={manual,web,noPhone:{...manual,phone:''},noConsent:{...manual,smsConsent:null},wrongPhone:{...manual,phone:'2565550102'},future:{...manual,date:'2026-12-30'},cancelled:{...manual,status:'cancelled'},seated:{...web,status:'seated'}};
