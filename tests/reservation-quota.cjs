@@ -68,7 +68,7 @@ test('manual saves recheck the clock on transaction retry and preserve old assig
  const vm=require('node:vm'),ctx={ReservationQuota:Q,HostCore:C};
  vm.runInNewContext(require('node:fs').readFileSync(require.resolve('../dist/communications.js'),'utf8'),ctx);
  const reservation={date:'2026-12-24',time:'19:00',people:6},old={...reservation,time:'20:00',status:'deleted'};
- const board={live:{},config:{},reservations:{old}},cutoff=Date.parse('2026-12-24T23:00Z');
+ const board={live:{},config:{},reservations:{old}},cutoff=Date.parse('2026-12-24T23:30Z');
  let clock=cutoff;
  const instance=Object.create(ctx.HostCommunications.prototype);
  instance.syncReservationSms=()=>{};
@@ -78,7 +78,7 @@ test('manual saves recheck the clock on transaction retry and preserve old assig
   const retried=fn(board);if(retried)Object.assign(board,retried);
   return {committed:!!retried};
  }};
- await assert.rejects(instance.changeReservation('new',null,()=>reservation),/2 hours/);
+ await assert.rejects(instance.changeReservation('new',null,()=>reservation),/90 minutes/);
  assert(!board.reservations.new);
  await instance.changeReservation('old',old,r=>({...r,status:'scheduled'}));
  await instance.changeReservation('old',board.reservations.old,r=>({...r,table:'A1'}));
@@ -100,5 +100,32 @@ test('party cutoffs include the final minute, require two hours and preserve lat
   const existing={records:{r:{date,time:old,people:6}},excludeId:'r',people:8};
   assert.equal(check(old,existing).available,true);
   assert.equal(check(late,existing).available,false);
+ }
+});
+test('Only new Host reservations allow 90 minutes, while web bookings and time changes require 120',async()=>{
+ const ctx={ReservationQuota:Q,HostCore:C};
+ require('node:vm').runInNewContext(require('node:fs').readFileSync(require.resolve('../dist/communications.js'),'utf8'),ctx);
+ const board={live:{},config:{},reservations:{}};
+ const instance=Object.create(ctx.HostCommunications.prototype);
+ instance.syncReservationSms=()=>{};
+ const clock=C.reservationTime('2026-12-29','17:00');
+ instance.connection={now:()=>clock,boardTransaction:async fn=>{
+  const next=fn(board);if(next)Object.assign(board,next);
+  return {committed:!!next};
+ }};
+ const request={name:'Guest',date:'2026-12-29',time:'18:30',people:6,phone:'2565550101'};
+ const create=(patch={})=>instance.changeReservation('res_example',null,()=>({...request,...patch}));
+ await assert.rejects(create({time:'18:29'}),/90 minutes/);
+ await assert.rejects(create({source:'online',time:'18:59'}),/2 hours/);
+ await assert.rejects(create({people:5}),/6 or more/);
+ await assert.rejects(create({time:'20:31'}),/8:30 PM/);
+ await create();
+ const saved=board.reservations.res_example;
+ assert.equal(saved.time,'18:30');
+ await assert.rejects(instance.changeReservation('res_example',saved,r=>({...r,time:'18:59'})),/2 hours/);
+ await instance.changeReservation('res_example',saved,r=>({...r,time:'19:00'}));
+ assert.equal(board.reservations.res_example.time,'19:00');
+ for(const [lead,allowed] of [[90,false],[119,false],[120,true]]){
+  assert.equal(Q.assess({...request,now:C.reservationTime(request.date,request.time)-lead*60000}).available,allowed);
  }
 });

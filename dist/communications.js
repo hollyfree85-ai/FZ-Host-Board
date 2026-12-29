@@ -94,7 +94,8 @@ class HostCommunications{
      }
      const allocationChanged=!current||ReservationQuota.released(current)&&!ReservationQuota.released(next)||['date','time','people','table'].some(k=>current[k]!==next[k]);
      if(next&&!ReservationQuota.released(next)&&allocationChanged){
-      const availability=ReservationQuota.assess({records:board.reservations||{},date:next.date,time:next.time,people:next.people,excludeId:id,now:this.connection.now()});
+      const newHostReservation=!current&&next.source!=='online';
+      const availability=ReservationQuota.assess({records:board.reservations||{},date:next.date,time:next.time,people:next.people,excludeId:id,now:this.connection.now(),newHostReservation});
       if(!availability.available)throw Error(availability.message);
      }
      if(current&&next){const edited=['date','time','name','people','phone'].some(k=>current[k]!==next[k]);if(edited||current.status==='deleted'&&next.status!=='deleted'){next.smsRevisionAt=at;delete next.guestReply;}else if(current.guestReply&&!options.modeBManualReply)next.guestReply=current.guestReply;}
@@ -151,7 +152,7 @@ class HostCommunications{
    </div>
    <form id="reservationForm" class="res-panel" hidden>
     <h2>New reservation</h2>
-    <p class="res-help">6–120 guests · Book at least 2 hours ahead · Huntsville time</p>
+    <p class="res-help">6–120 guests · Book at least 90 minutes ahead · Huntsville time</p>
     <div class="res-fields">
      <label>Guest name<input id="resName" maxlength="100" required></label>
      <label>Date<input id="resNewDate" type="date" required></label>
