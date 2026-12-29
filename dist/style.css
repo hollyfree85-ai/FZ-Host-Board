@@ -693,3 +693,12 @@ html:not([data-guest-lists="paused"]) nav button[data-pane="historyLog"] { flex-
 @media(max-width:600px) {
  #reservations, #waiting { --top-controls:84px; padding-top:10px; }
 }
+
+/* SMS connection dialog only. */
+#modeBAccess [hidden] {display:none!important}
+#modeBAccess :is(.helper,[role="status"],.panel-info) {overflow-wrap:anywhere;line-height:1.45}
+#modeBAccess :is(#modeBDevice,[role="status"]):empty {display:none}
+#modeBAccess label {display:block;font-weight:700;margin:12px 0 5px}
+#modeBAccess .field {width:100%;min-width:0;font-size:18px}
+#modeBAccess button {margin-block:6px;min-height:46px}
+#modeBAccess code {display:block;overflow-wrap:anywhere;line-height:1.6;font-size:18px;user-select:all}

@@ -21,6 +21,8 @@ class ModeBClient{
  }
  active(generation){return !!root.document&&!this.closed&&this.owner.isEntered?.()&&generation===this.generation;}
  reset(){
+  this.clearRecovery();
+  this.connectBusy=null;this.deviceId='';this.deviceName='';this.storageFailed=false;this.retryRestoreAt=0;this.restoring=null;this.restoreChecked=false;
   this.generation++;this.key='';this.online=false;this.verified=false;this.pending=null;this.lastPoll=0;
   this.jobs=[];this.messages=[];this.sending.clear();this.watchedJobs.clear();this.submitted.clear();this.seen.clear();
   this.clearPairing();
@@ -33,6 +35,9 @@ class ModeBClient{
   for(const indicator of document.querySelectorAll('[data-sms-connect]'))indicator.textContent='SMS · CONNECT';
   document.querySelectorAll('[data-mb-key]').forEach(n=>n.remove());
   const input=document.getElementById('modeBKey');if(input)input.value='';
+  const grant=document.getElementById('modeBGrant');if(grant)grant.value='';
+  const label=document.getElementById('modeBDevice');if(label)label.textContent='';
+  const activate=document.getElementById('modeBActivate');if(activate)activate.hidden=false;
   const detail=document.querySelector('#modeBHistory,#modeBReplyBody');
   if(detail||(!this.owner.isEntered?.()&&input)){
    const dialog=(detail||input).closest('dialog');
@@ -42,8 +47,8 @@ class ModeBClient{
   this.paint();this.owner.onModeBUpdate?.();
  }
  async api(action,data={},key=this.key){
-  if(!key||!this.active(this.generation))throw Error('Connect restaurant SMS first on the GUESTS tab.');
-  const r=await fetch(URL+action,{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+key},body:JSON.stringify(data),signal:AbortSignal.timeout(10000),cache:'no-store'});
+  if(!key||!this.active(this.generation))throw Error('Connect SMS on Reservations or Waiting List.');
+  const r=await fetch(URL+action,{method:'POST',credentials:'omit',redirect:'error',headers:{'Content-Type':'application/json','Authorization':'Bearer '+key},body:JSON.stringify(data),signal:AbortSignal.timeout(10000),cache:'no-store'});
   const v=await r.json().catch(()=>null);
   if(!r.ok)throw Object.assign(Error(v?.error||'SMS gateway unavailable'),{status:r.status});
   if(!v)throw Error('Invalid gateway response.');
@@ -55,36 +60,196 @@ class ModeBClient{
   const code=document.getElementById('modeBPairCode');
   if(code){code.textContent='';code.hidden=true;}
  }
+ // The SMS session ends on logout. Device activation belongs to the browser
+ // profile, and has to be verified by the server again on every sign-in.
+ async restoreDevice(){
+  const generation=this.generation;
+  if(this.restoring||this.restoreChecked||this.connectBusy||!this.active(generation))return;
+  this.restoreChecked=true;
+  const task={};this.restoring=task;
+  try{
+   const record=await root.FZSmsDeviceStore?.read();
+   if(!this.active(generation)||this.restoring!==task)return;
+   this.retryRestoreAt=0;this.storageFailed=false;
+   if(record){
+    this.reset();this.restoreChecked=true;
+    this.deviceId=record.id;this.deviceName=record.name;this.key=record.key;
+    try{sessionStorage.removeItem(connectionKey);}catch(_){}
+    this.refreshConnect();this.paint();
+    void this.poll(true);
+   }
+  }catch(_){
+   // Never lose a working legacy session on browsers with storage disabled.
+   if(this.active(generation)&&this.restoring===task){
+    this.storageFailed=true;this.retryRestoreAt=Date.now()+30000;
+    this.refreshConnect();
+   }
+  }finally{
+   if(this.restoring===task){this.restoring=null;if(this.key&&this.active(generation))void this.poll();}
+  }
+ }
+ revokeLocal(){
+  const id=this.deviceId;
+  this.disconnect();
+  this.restoreChecked=true;
+  if(id)void root.FZSmsDeviceStore?.clear(id).catch(()=>{});
+ }
+ clearRecovery(){
+  clearTimeout(this.recoveryTimer);
+  const recovery=root.document?.getElementById('modeBRecovery');
+  if(recovery){recovery.hidden=true;recovery.replaceChildren();}
+ }
+ showRecovery(key){
+  this.clearRecovery();
+  const recovery=document.getElementById('modeBRecovery');
+  if(!recovery||!this.owner.isManager?.())return;
+  const reveal=node('button','Show backup Host key');
+  reveal.type='button';reveal.className='full';
+  reveal.onclick=()=>{
+   if(!this.owner.isManager?.()||!this.owner.isEntered?.())return this.clearRecovery();
+   const code=node('code',key.slice(0,2)+key.slice(2).match(/.{4}/g).join(' '));
+   code.translate=false;
+   const hide=node('button','Hide key');hide.type='button';hide.className='full';
+   hide.onclick=()=>this.clearRecovery();
+   recovery.replaceChildren(node('p','Save privately. This key can restore this device after clearing browser data. It is shown once.'),code,hide);
+  };
+  recovery.hidden=false;
+  recovery.append(node('p','Keep a private backup for recovery. Available here for 2 minutes.'),reveal);
+  this.recoveryTimer=setTimeout(()=>this.clearRecovery(),120000);
+ }
  refreshConnect(){
   const status=document.getElementById('modeBConnectionStatus'),pair=document.getElementById('modeBPair');
   if(!status||!pair)return;
   pair.hidden=!this.key||!this.verified||this.online;
   if(pair.hidden)this.clearPairing();
-  if(!this.key)return;
+  const label=document.getElementById('modeBDevice');
+  if(label)label.textContent=this.deviceId?
+   this.deviceName+' · '+(this.storageFailed?'Not saved. Keep the Host key and allow site storage.':'Saved on this browser · No expiration'):
+   this.key?'Temporary key · Use a permanent Host key to stay connected after restart.':
+   this.storageFailed?'Cannot access saved activation. Check site storage. Retrying automatically.':'';
+  const activate=document.getElementById('modeBActivate');
+  if(activate)activate.hidden=!!this.deviceId&&!this.storageFailed;
+  if(!this.key||this.connectBusy)return;
   status.textContent=!this.verified?'Checking Motorola connection…':this.online?'CONNECTED · MOTOROLA ONLINE':'CONNECTED · MOTOROLA OFFLINE';
  }
  connect(){
   if(!this.active(this.generation))return;
-  this.owner.openDialog('Connect Restaurant SMS','<p class="helper">Enter the restaurant SMS host key supplied by the manager. This only connects SMS on this tablet session.</p><label for="modeBKey">Host key</label><input id="modeBKey" class="field" type="password" autocomplete="off"><button id="modeBConnect" class="primary full">CONNECT</button><p id="modeBConnectionStatus" role="status"></p><button id="modeBPair" type="button" class="primary full" hidden>PAIR MOTOROLA · 1.0.3</button><div id="modeBPairCode" class="panel-info" role="status" hidden></div><button id="modeBDisconnect" class="full">DISCONNECT</button><p class="helper">Once connected, the Motorola sends directly. No other messaging app is opened.</p>');
-  const input=document.getElementById('modeBKey'),status=document.getElementById('modeBConnectionStatus');
-  const submit=document.getElementById('modeBConnect'),pair=document.getElementById('modeBPair'),box=document.getElementById('modeBPairCode'),modal=input.closest('dialog');
+  if(this.retryRestoreAt&&!this.key&&!this.restoring){this.restoreChecked=false;void this.restoreDevice();}
+  const manager=!!this.owner.isManager?.();
+  this.owner.openDialog('Connect Restaurant SMS',`
+   <div id="modeBAccess">
+    <p id="modeBDevice" class="helper"></p>
+    <p id="modeBConnectionStatus" role="status"></p>
+    ${manager?`<button type="button" class="full primary" id="modeBActivate" aria-controls="modeBEnrollment" aria-expanded="false">Activate this device</button>
+     <div id="modeBEnrollment" hidden>
+      <label for="modeBName">Device name</label>
+      <input id="modeBName" class="field" maxlength="40" autocomplete="off" placeholder="Front desk tablet">
+      <label for="modeBGrant">Manager activation code</label>
+      <input id="modeBGrant" class="field" type="password" autocomplete="off" spellcheck="false" placeholder="M-…">
+      <p class="helper">Use the private code from the owner. This tablet saves only its own Host key.</p>
+      <button id="modeBEnroll" type="button" class="primary full">ACTIVATE</button>
+     </div>`:''}
+    <div id="modeBRecovery" class="panel-info" hidden></div>
+    <div id="modeBManual">
+     <p class="helper">Enter this device’s permanent Host key once. Use the same browser after restarting.</p>
+     <label for="modeBKey">Host key</label>
+     <input id="modeBKey" class="field" type="password" autocomplete="off" spellcheck="false" placeholder="H-…">
+     <button id="modeBConnect" type="button" class="primary full">CONNECT</button>
+    </div>
+    <button id="modeBPair" type="button" class="primary full" hidden>PAIR MOTOROLA · 1.0.3</button>
+    <div id="modeBPairCode" class="panel-info" role="status" hidden></div>
+    <button id="modeBDisconnect" type="button" class="full">DISCONNECT</button>
+   </div>`);
+  const $=id=>document.getElementById(id);
+  const input=$('modeBKey'),status=$('modeBConnectionStatus'),manual=$('modeBManual');
+  const submit=$('modeBConnect'),pair=$('modeBPair'),box=$('modeBPairCode'),modal=input.closest('dialog');
+  const activate=$('modeBActivate'),enrollment=$('modeBEnrollment'),grant=$('modeBGrant'),enroll=$('modeBEnroll');
   const visible=()=>input.isConnected&&(!modal||modal.open);
-  modal?.addEventListener('close',()=>{if(!modal.open&&input.isConnected){input.value='';this.clearPairing();}},{once:true});
-  submit.onclick=async()=>{
-   if(submit.disabled)return;
-   const key=input.value.trim(),generation=this.generation;
-   if(!key){status.textContent='Enter the Host key.';return;}
-   submit.disabled=true;pair.disabled=true;
-   try{
-    const result=await this.api('host/state',{},key);
-    if(!this.active(generation)||!visible())return;
-    if(!validState(result))throw Error('Could not verify this connection.');
-    this.reset();this.key=key;input.value='';
-    try{sessionStorage.setItem(connectionKey,key);}catch(_){}
-    this.adopt(result);
-   }catch(error){if(this.active(generation)&&visible())status.textContent=error.message;}
-   finally{submit.disabled=false;pair.disabled=false;}
+  const hideEnrollment=()=>{
+   if(grant){grant.value='';enrollment.hidden=true;activate.setAttribute('aria-expanded','false');}
+   manual.hidden=false;
   };
+  modal?.addEventListener('close',()=>{
+   input.value='';hideEnrollment();
+   if(!modal.open&&input.isConnected){this.clearRecovery();this.clearPairing();}
+  },{once:true});
+  if(activate)activate.onclick=()=>{
+   if(!this.owner.isManager?.()||this.connectBusy)return;
+   if(!enrollment.hidden)return hideEnrollment();
+   enrollment.hidden=false;manual.hidden=true;activate.setAttribute('aria-expanded','true');$('modeBName').focus();
+  };
+  const bind=async create=>{
+   if(this.connectBusy||!visible()||!this.owner.isEntered?.())return;
+   if(create&&(!this.owner.isManager?.()||!grant||enrollment.hidden))return;
+   const name=create?$('modeBName').value.trim():'';
+   let key=create?grant.value.trim():input.value.trim();
+   if(create&&!name){status.textContent='Enter a device name.';return;}
+   if(!key){status.textContent=create?'Enter the manager activation code.':'Enter the Host key.';return;}
+   const normalized=key.toUpperCase().replace(/[ -]/g,'');
+   if(create&&!/^M[A-HJ-NP-Z2-9]{24}$/.test(normalized)){status.textContent='Use the M- code from the owner.';return;}
+   if(!create&&/^M[A-HJ-NP-Z2-9]{24}$/.test(normalized)){status.textContent='Sign in as Manager and choose Activate this device.';return;}
+   if(!create&&/^H[A-HJ-NP-Z2-9]{32}$/.test(normalized))key='H-'+normalized.slice(1);
+   if(create)key='M-'+normalized.slice(1);
+   const permanent=create||/^H-[A-HJ-NP-Z2-9]{32}$/.test(key);
+   if(this.deviceId&&this.key!==key&&!this.storageFailed){
+    status.textContent='Already activated. Disconnect this session before changing keys.';return;
+   }
+   const busy={};this.connectBusy=busy;
+   this.restoring=null;
+   const generation=this.generation;
+   const valid=()=>this.active(generation)&&visible()&&(!create||this.owner.isManager?.());
+   input.value='';if(grant)grant.value='';
+   submit.disabled=true;pair.disabled=true;if(enroll)enroll.disabled=true;
+   status.textContent=create?'Activating this device…':'Checking Host key…';
+   try{
+    if(permanent){
+     try{await root.FZSmsDeviceStore.read();}
+     catch(_){throw Error('Cannot save activation. Use a regular browser with site storage enabled.');}
+     if(!valid())return;
+    }
+    let record=null,result=null;
+    if(create){
+     const issued=await this.api('host/activate',{name},key);
+     if(!valid())return;
+     if(!/^H-[A-HJ-NP-Z2-9]{32}$/.test(issued.token)||!issued.id||!issued.name)throw Error('Activation failed.');
+     key=issued.token;record={key,id:issued.id,name:issued.name};
+    }else{
+     result=await this.api('host/state',{},key);
+     if(!valid())return;
+     if(!validState(result))throw Error('Could not verify this connection.');
+     if(permanent){
+      if(!result.device?.id||!result.device.name)throw Error('Device verification failed.');
+      record={key,id:result.device.id,name:result.device.name};
+     }
+    }
+    let failed=false;
+    if(record){
+     try{await root.FZSmsDeviceStore.save(record,valid);}
+     catch(_){failed=true;}
+     if(!valid())return;
+     if(!failed){try{void root.navigator?.storage?.persist?.().catch(()=>{});}catch(_){}}
+    }
+    this.reset();this.restoreChecked=true;this.key=key;
+    if(record){
+     this.deviceId=record.id;this.deviceName=record.name;this.storageFailed=failed;
+     try{sessionStorage.removeItem(connectionKey);}catch(_){}
+    }else{
+     try{sessionStorage.setItem(connectionKey,key);}catch(_){}
+    }
+    hideEnrollment();
+    this.connectBusy=null;
+    if(create)this.showRecovery(key);
+    if(result)this.adopt(result);
+    else{this.refreshConnect();this.paint();void this.poll(true);}
+   }catch(error){
+    if(valid())status.textContent=error.message;
+   }finally{
+    if(this.connectBusy===busy)this.connectBusy=null;
+    submit.disabled=false;pair.disabled=false;if(enroll)enroll.disabled=false;
+   }
+  };
+  submit.onclick=()=>bind(false);
+  if(enroll)enroll.onclick=()=>bind(true);
   pair.onclick=async()=>{
    if(pair.hidden||pair.disabled||!this.key||!this.verified||this.online||!visible())return;
    const generation=this.generation;pair.disabled=true;this.clearPairing();
@@ -99,7 +264,11 @@ class ModeBClient{
    }catch(e){if(this.active(generation)&&visible()){box.textContent=e.message;box.hidden=false;}}
    finally{pair.disabled=false;}
   };
-  document.getElementById('modeBDisconnect').onclick=()=>{this.disconnect();status.textContent='Disconnected';};
+  $('modeBDisconnect').onclick=()=>{
+   const saved=!!this.deviceId&&!this.storageFailed;
+   this.disconnect();this.restoreChecked=true;hideEnrollment();
+   status.textContent=saved?'Disconnected for this session. Reopen the Board to reconnect.':'Disconnected';
+  };
   this.refreshConnect();if(this.key)void this.poll(true);
  }
  adopt(result){
@@ -154,7 +323,7 @@ class ModeBClient{
    this.owner.toast(smsLabel(result.status));this.paint();return result;
   }catch(error){
    if(!this.active(generation))return null;
-   if(error.status===401||error.status===403)this.disconnect();
+   if(error.status===401)this.revokeLocal();else if(error.status===403)this.disconnect();
    if(error.status>=400&&error.status<500)throw error;
    // No acknowledgement is not proof of failure. Do not silently send again.
    this.submitted.set(lock,{record_id:id,kind,revision,status:'uncertain',startedAt});
@@ -175,7 +344,7 @@ class ModeBClient{
  }
  async poll(force=false){
   const generation=this.generation;
-  if(!this.active(generation)||this.pending||!this.key)return;
+  if(!this.active(generation)||this.pending||!this.key||this.connectBusy)return;
   if(!force&&Date.now()-this.lastPoll<8000)return;
   const request={};this.pending=request;this.lastPoll=Date.now();
   try{
@@ -183,11 +352,20 @@ class ModeBClient{
    if(this.active(generation))this.adopt(result);
   }catch(e){
    if(!this.active(generation))return;
-   if(e.status===401||e.status===403){this.disconnect();this.owner.toast('Reconnect SMS on Reservations or Waiting List.');return;}
+   if(e.status===401){
+    this.revokeLocal();
+    const status=document.getElementById('modeBConnectionStatus');
+    if(status)status.textContent='Host key revoked or invalid.';
+    this.owner.toast('SMS access ended. Ask a manager to reconnect this device.');return;
+   }
    this.online=false;this.verified=false;this.refreshConnect();this.paint();
   }finally{if(this.pending===request)this.pending=null;}
  }
- check(){if(!root.document)return;if(!this.owner.isEntered?.()){document.querySelectorAll('[data-mb-key]').forEach(n=>n.remove());return;}this.paint();void this.poll();}
+ check(){if(!root.document)return;if(!this.owner.isEntered?.()){document.querySelectorAll('[data-mb-key]').forEach(n=>n.remove());return;}
+  if(this.retryRestoreAt&&Date.now()>=this.retryRestoreAt)this.restoreChecked=false;
+  if(!this.restoreChecked)void this.restoreDevice();
+  this.paint();if(!this.restoring)void this.poll();
+ }
  card(key,title,heading,detail,actions,keys){keys.add(key);let stack=document.getElementById('reservationAlertStack');if(!stack){stack=node('div');stack.id='reservationAlertStack';stack.className='reservation-alert-stack';document.body.append(stack);}let card=[...stack.children].find(n=>n.dataset.mbKey===key);
  if(!card){card=node('aside');card.className='reservation-flow-alert';card.dataset.mbKey=key;card.setAttribute('role','alert');card.append(node('small'),node('strong'),node('p'),node('div'));card.lastChild.className='actions';stack.append(card);}
  card.children[0].textContent=title;card.children[1].textContent=heading;card.children[2].textContent=detail;
