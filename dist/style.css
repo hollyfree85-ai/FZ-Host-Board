@@ -652,7 +652,19 @@ html:not([data-guest-lists="paused"]) nav button[data-pane="historyLog"] { flex-
 .res-note b { margin-right:8px; color:#a9c6de; }
 .res-actions, .res-record form { margin-top:14px; padding-top:14px; border-top:1px solid var(--res-line); }
 #reservations [data-res-delete] { color:#ffd2d7; background:#542331; border-color:#a95f6b; }
-#reservations [data-res-text] { background:#116654; border-color:#4aa993; }
+#reservations [data-res-sms]:enabled,
+[data-mb-key^="reminder_"] .actions [data-send-reminder]:enabled {
+ background:#31dba0; border-color:#83f1c7; color:#062c24;
+}
+#reservations [data-res-sms]:disabled {
+ background:#0d2235; border-color:#304c64; color:#8fa8bd; opacity:1; box-shadow:none;
+}
+/* Put time-sensitive send actions ahead of informational cards. */
+.reservation-alert-stack [data-mb-key^="reminder_"]:has([data-send-reminder]) { order:-1; }
+[data-mb-key^="reminder_"] .actions button {
+ flex:1 1 86px; min-height:48px; height:auto; padding:10px 8px; line-height:1.25;
+}
+[data-mb-key^="reminder_"] .actions [data-send-reminder] { flex:2 1 184px; }
 #reservations .res-help { margin-top:4px; }
 .res-fields {
  display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:14px; margin:16px 0;
@@ -667,6 +679,10 @@ html:not([data-guest-lists="paused"]) nav button[data-pane="historyLog"] { flex-
  .res-overview,.res-fields { grid-template-columns:repeat(2,minmax(0,1fr)); }
  .res-heading h1 { flex:1 0 100%; }
  #reservations button { padding-inline:11px; }
+ #reservations .res-actions .res-texts {
+  display:grid; width:100%; align-items:stretch;
+  grid-template-columns:minmax(0,1fr) minmax(0,1.6fr) minmax(0,1fr) minmax(0,1.2fr);
+ }
 }
 @media(max-width:680px) {
  #reservations { padding-inline:12px; padding-bottom:20px; }
@@ -683,6 +699,21 @@ html:not([data-guest-lists="paused"]) nav button[data-pane="historyLog"] { flex-
  .res-overview .res-state { display:flex; flex-wrap:wrap; align-items:center; gap:6px 12px; }
  #reservations .res-actions .res-buttons { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); width:100%; }
 }
+@media(max-width:540px) {
+ #reservations .res-actions .res-texts { grid-template-columns:minmax(0,1fr) minmax(0,1.7fr) minmax(0,1fr); }
+ #reservations .res-texts [data-res-sms] { font-size:14px; padding-inline:4px; }
+ #reservations .res-texts [data-res-conversation] { grid-column:1/-1; }
+}
+
+#modeBHistory .sms-history-entry {
+ display:flex; flex-wrap:wrap; gap:3px 14px; align-items:baseline;
+ padding-block:10px; line-height:1.4; font-size:16px; border-bottom:1px solid #33536d;
+}
+#modeBHistory .sms-history-entry time { font-variant-numeric:tabular-nums; color:#c3d7e9; }
+#modeBHistory .sms-history-entry span { font-weight:700; color:#8df0c6; }
+#modeBHistory .sms-history-entry.is-problem span { color:#ffd68b; }
+#modeBHistory details.sms-conversation { margin-block:8px; overflow-wrap:anywhere; }
+#modeBHistory details.sms-conversation summary { cursor:pointer; padding-block:12px; font-weight:700; color:#a2d6ff; }
 
 /* End both scroll areas below the fixed shift and microphone controls. */
 #reservations, #waiting {

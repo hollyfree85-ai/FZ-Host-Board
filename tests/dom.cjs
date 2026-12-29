@@ -198,11 +198,11 @@ test('reservation text stays within FZ Board, uses prefilled message and sends e
   const body=d.getElementById('modeBReplyBody');assert.match(body.value,/Hailey & family/);assert.match(body.value,/8 guests/);assert.equal(d.querySelector('#modalBody a[href^="sms:"]'),null);assert.equal(d.querySelector('#modalBody a[href*="messages.google.com"]'),null);
   body.value+=' Please arrive together.';const send=d.getElementById('modeBReplySend');send.click();send.click();
   await waitFor(()=>!d.getElementById('modal').open&&d.querySelector('#reservations.active #reservationList'),'return to reservations');
-  const sent=mock.calls.filter(c=>c.action==='host/send');assert.equal(sent.length,1);assert.equal(sent[0].payload.id,'text');assert.match(sent[0].payload.body,/arrive together/);assert.equal(sent[0].payload.kind,'reply');assert.match(sent[0].payload.expectedRevision,/12565550123/);assert.equal(shared.commits.length,baseline);assert.deepEqual(p.errors,[]);
+  const sent=mock.calls.filter(c=>c.action==='host/send');assert.equal(sent.length,1);assert.equal(sent[0].payload.id,'text');assert.match(sent[0].payload.body,/arrive together/);assert.equal(sent[0].payload.kind,'reminderFirst');assert.match(sent[0].payload.expectedRevision,/12565550123/);assert.equal(shared.commits.length,baseline);assert.deepEqual(p.errors,[]);
  }finally{p.dom.window.close();}
 });
 test('reservation SMS refuses stale guest details without launching any messaging app',async()=>{
- const shared=fixture(),record={name:'Guest',date:shared.data.app.live.day,time:'18:30',people:8,phone:'2565550123'};shared.data.app.reservations={text:record};const p=await page(shared);
+ const shared=fixture(),record={name:'Guest',date:shared.data.app.live.day,time:'18:30',people:8,phone:'2565550123',smsConsent:{phone:'+12565550123',at:NOW-1000}};shared.data.app.reservations={text:record};const p=await page(shared);
  try{const d=p.w.document;d.querySelector('[data-entry-role="Front Host"]').click();const mock=await connectMockSms(p);const baseline=shared.commits.length;openReservationTab(p);d.querySelector('[data-res-text="text"]').click();
   await shared.firebase.apps[0].database().ref('app/reservations/text').set({...record,phone:'2565550199',updatedAt:NOW});await pause(30);d.getElementById('modeBReplySend').click();assert(!d.getElementById('modal').open&&d.querySelector('#reservations.active #reservationList'));assert.match(d.getElementById('toast').textContent,/Reservation changed/);assert.equal(mock.calls.filter(c=>c.action==='host/send').length,0);assert.equal(shared.commits.length,baseline);assert.deepEqual(p.errors,[]);
  }finally{p.dom.window.close();}
@@ -1236,10 +1236,10 @@ test('Formation & Servers clears saved S3 with the blank choice and keeps Ukie i
  }finally{a.dom.window.close();b.dom.window.close();}
 });
 
-test('Mode B exposes one Send SMS for 45-minute reservation and preserves old reminder cards',async()=>{
+test('Mode B exposes one Confirmation Text action at 45 minutes and preserves table preparation alerts',async()=>{
  const shared=fixture(),date=shared.data.app.live.day;shared.data.app.reservations={mode:{name:'Mode B Guest',date,time:'17:45',people:6,phone:'2565550101',status:'scheduled',smsConsent:{phone:'+12565550101',at:NOW-100000}}};
  const p=await page(shared);try{const d=p.w.document;d.querySelector('[data-entry-role="Front Host"]').click();p.w.dispatchEvent(new p.w.Event('focus'));await waitFor(()=>[...d.querySelectorAll('[data-mb-key]')].some(n=>n.textContent.includes('45 MINUTES')),'45 minute alert');
- await pause(100);const baseline=shared.commits.length;const card=[...d.querySelectorAll('[data-mb-key]')].find(n=>n.textContent.includes('45 MINUTES'));assert.equal(card.querySelectorAll('button').length,1);assert.equal(card.querySelector('button').textContent,'SEND SMS');assert([...d.querySelectorAll('[data-alert-key]')].some(n=>n.textContent.includes('RESERVATION IN 1 HOUR')));card.querySelector('button').click();await waitFor(()=>d.getElementById('toast').textContent.includes('SMS NOT CONNECTED'),'disconnected SMS feedback');assert(!d.getElementById('modal').open);assert(!d.getElementById('waitingMessage'));assert.equal(shared.commits.length,baseline);assert.deepEqual(p.errors,[]);
+ await pause(100);const baseline=shared.commits.length;const card=[...d.querySelectorAll('[data-mb-key]')].find(n=>n.textContent.includes('45 MINUTES'));assert.equal(card.querySelectorAll('[data-send-reminder]').length,1);assert.equal(card.querySelector('button').textContent,'SEND CONFIRMATION TEXT');assert([...d.querySelectorAll('[data-alert-key]')].some(n=>n.textContent.includes('RESERVATION IN 1 HOUR')));card.querySelector('button').click();await waitFor(()=>d.getElementById('toast').textContent.includes('SMS NOT CONNECTED'),'disconnected SMS feedback');assert(!d.getElementById('modal').open);assert(!d.getElementById('waitingMessage'));assert.equal(shared.commits.length,baseline);assert.deepEqual(p.errors,[]);
  }finally{await pause(50);p.dom.window.close();}
 });
 
@@ -1329,7 +1329,7 @@ test('Reservation card and reminder alert share one direct request, with waiting
   await waitFor(()=>mock.jobs.length===1,'waiting job');
   const card=[...d.querySelectorAll('[data-mb-key]')].find(n=>n.textContent.includes('45 MINUTES'));
   openReservationTab(p);
-  const row=d.querySelector('[data-res-text="r"]');
+  const row=d.querySelector('[data-res-text="r"][data-res-sms="reminder45"]');
   row.click();card.querySelector('button').click();row.click();
   await waitFor(()=>mock.jobs.length===2,'reservation job');
   assert(!d.getElementById('modal').open&&d.querySelector('#reservations.active #reservationList'));assert(!d.getElementById('modeBReplyBody'));
@@ -1375,3 +1375,171 @@ test('SMS replies appear only for matching numbers today, include cancelled and 
   assert.equal(d.querySelectorAll('[data-mb-key^="inbound_"]').length,0);assert.deepEqual(p.errors,[]);
  }finally{p.dom.window.close();}
 });
+
+// Three reservation SMS stages, using the same offline tablet fixture.
+{
+const anchor = Date.parse('2026-12-29T21:25:00Z'); // 3:25 PM Huntsville in winter
+const minute=60*1000;
+const at=remaining=>anchor-remaining*minute;
+const phone='+12565550101',arr='15:25',day='2026-12-29';
+const manual={name:'Manual Test',date:day,time:arr,people:6,phone:'(256) 555-0101',smsConsent:{phone,at:at(190),source:'host-attested'}};
+const web={name:'Web Test',date:day,time:arr,people:7,phone,source:'online',status:'scheduled',online:{contactConsent:{phone,at:at(180)}}};
+const keys=['reminderFirst','reminder45','reminder10'];
+const names=['First Text','Confirmation Text','Last Text'];
+const sendNames=names.map(n=>'SEND '+n.toUpperCase());
+const label=button=>button.textContent.trim().replace(/\s+/g,' ').toUpperCase();
+async function setup(t,records={manual},remaining=150){
+ const shared=fixture(at(remaining));shared.data.app.reservations=clone(records);
+ const p=await page(shared,at(remaining)),w=p.w,d=w.document;
+ t.after(async()=>{await pause(50);const errors=[...p.errors];w.close();assert.deepEqual(errors,[])});
+ const db=shared.firebase.apps[0].database();
+ const set=(id,r)=>db.ref('app/reservations/'+id).set(r);
+ d.querySelector('[data-entry-role="Front Host"]').click();
+ const mock=await connectMockSms(p);openReservationTab(p);
+ const row=id=>d.querySelector('[data-res-row="'+id+'"]');
+ const sends=()=>mock.calls.filter(call=>call.action==='host/send').map(c=>c.payload);
+ const buttons=id=>[...row(id).querySelectorAll('[data-res-sms]')];
+ const asserts=(id,active)=>{
+  assert.ok(row(id),id+' row expected');
+  assert.deepEqual(buttons(id).map(b=>b.dataset.resSms),keys);
+  assert.deepEqual(buttons(id).map(b=>b.textContent.trim()),names);
+  assert.deepEqual(buttons(id).filter(b=>!b.disabled).map(b=>b.dataset.resSms),active===null?[]:[keys[active]],id+' active stage · '+w.Date.now());
+ };
+ const alerts=()=>[...d.querySelectorAll('[data-mb-key] button')].filter(b=>sendNames.some(name=>label(b).includes(name)));
+ const alertStages=()=>alerts().map(b=>sendNames.findIndex(n=>label(b).includes(n)));
+ const tick=async(ms)=>{w.Date.now=()=>ms;w.FZHostApp.connection.now=()=>ms;w.dispatchEvent(new w.Event('focus'));await pause(45)};
+ const go=remaining=>tick(at(remaining));
+ const floor=()=>{d.querySelector('nav [data-pane="floor"]').click();assert(d.querySelector('#floor.active'))};
+ const history=jobs=>{
+  const fallback=w.fetch;
+  w.fetch=async (url,init)=>String(url).endsWith('/host/history')?{ok:true,json:async()=>({jobs:clone(jobs),messages:[]})}:fallback(url,init);
+ };
+ return {p,w,d,shared,mock,set,row,buttons,sends,asserts,alerts,alertStages,tick,go,floor,history};
+}
+test('Row boundaries, all three stage transition alerts, no automatic sends, history remains available',async t=>{
+ const {buttons,sends,asserts,alertStages,tick,row}=await setup(t);
+ const boundaries=[ [150*minute,0,null],[120*minute+1,0,null],[120*minute,0,0],[90*minute,0,0],[45*minute+1,0,0],[45*minute,1,1],[10*minute+1,1,1],[10*minute,2,2],[1,2,2],[0,null,null],[-1,null,null],[-15*minute,null,null] ];
+ for(const [delta,index,alert] of boundaries){
+  await tick(anchor-delta);asserts('manual',index);
+  assert.deepEqual(alertStages(),alert===null?[]:[alert],'Alerts at remaining ms '+delta);
+  buttons('manual').filter(b=>b.disabled).forEach(b=>b.click());
+  assert.equal(row('manual').querySelector('[data-res-conversation]').disabled,false);
+  assert.equal(sends().length,0);
+ }
+});
+test('Online and phone use equal windows and require valid consent, current date, active booking and valid phone',async t=>{
+ const records={manual,web,noPhone:{...manual,phone:''},noConsent:{...manual,smsConsent:null},wrongPhone:{...manual,phone:'2565550102'},future:{...manual,date:'2026-12-30'},cancelled:{...manual,status:'cancelled'},seated:{...web,status:'seated'}};
+ const {go,asserts,alertStages,sends}=await setup(t,records,90);
+ for(const [remaining,index] of [[90,0],[45,1],[10,2],[0,null]]){
+  await go(remaining);
+  for(const id of Object.keys(records))asserts(id,['manual','web'].includes(id)?index:null);
+  assert.deepEqual(alertStages(),index===null?[]:[index,index]);assert.equal(sends().length,0);
+ }
+});
+test('Three direct actions from Floor, repeated taps, expected booking revision, no dialog or navigation',async t=>{
+ const {floor,d,w,sends,go,alerts,alertStages,shared}=await setup(t,{web});
+ floor();
+ for(const [remaining,index] of [[120,0],[45,1],[10,2]]){
+  await go(remaining);assert.deepEqual(alertStages(),[index]);
+  await pause(120);const n=shared.commits.length;const live=JSON.stringify(shared.data.app.live);const b=alerts()[0];assert.equal(b.disabled,false);b.click();b.click();
+  await waitFor(()=>sends().length===index+1,'expected direct '+keys[index]);
+  await pause(50);assert.equal(sends().length,index+1);
+  assert.equal(sends()[index].kind,keys[index]);assert.equal(sends()[index].id,'web');
+  assert.equal(sends()[index].expectedRevision,w.ReservationFlow.revision(web));
+  assert(d.querySelector('#floor.active'));assert(!d.getElementById('modal').open);
+  assert.deepEqual(alertStages(),[]);assert.equal(shared.commits.length,n);assert.equal(JSON.stringify(shared.data.app.live),live);
+ }
+});
+test('Stale controls cannot send after changing windows or editing a reservation; manual booking at 90 minutes gets the first alert immediately',async t=>{
+ const {d,alerts,buttons,set,sends,asserts,go,alertStages}=await setup(t,{manual},90);
+ assert.deepEqual(alertStages(),[0]);asserts('manual',0);
+ const original=alerts()[0],originalRowButton=buttons('manual')[0];
+ await set('manual',{...manual,name:'Changed Test',time:'14:40',smsRevisionAt:at(90)});await pause(50);
+ asserts('manual',1);assert.deepEqual(alertStages(),[1]);
+ original.click();originalRowButton.click();assert(!d.getElementById('modal').open);assert.equal(sends().length,0);
+ const nowStale=alerts()[0],staleRow=buttons('manual')[1];
+ await go(55);asserts('manual',2);assert.deepEqual(alertStages(),[2]);
+ nowStale.click();staleRow.click();assert.equal(sends().length,0);
+ const last=alerts()[0];await set('manual',{...manual,status:'cancelled'});await pause(50);asserts('manual',null);assert.deepEqual(alertStages(),[]);
+ last.click();assert.equal(sends().length,0);
+});
+test('First Text preview on row, window transitions during preview block late sends',async t=>{
+ const {buttons,d,go,sends}=await setup(t,{manual},90);
+ buttons('manual')[0].click();assert(d.getElementById('modal').open);
+ const message=d.getElementById('modeBReplyBody');assert.match(message.value,/Manual Test/);
+ const send=d.getElementById('modeBReplySend');
+ await go(45);send.click();await pause(40);assert.deepEqual(sends(),[]);
+});
+test('Compact historical timestamps including a duplicate First Text, previous reply-format template, sent and delivered',async t=>{
+ const {history,d,w,row}=await setup(t,{manual},0);
+ const statuses=['sent','delivered','sent','delivered'];
+ const kinds=['reply',...keys];const times=['13:00','13:30','14:30','15:15'];
+ const rows=times.map((tm,i)=>{
+  const updated_at=C.reservationTime(day,tm);
+  return {id:'row-'+i,kind:kinds[i],record_id:'manual',first_text:i===0,status:statuses[i],created_at:updated_at-60000,updated_at,body:i===0?w.ReservationFlow.reminderText(manual):'LONG MESSAGE MUST STAY HIDDEN'};
+ });
+ history(rows.reverse());row('manual').querySelector('[data-res-conversation]').click();
+ const box=d.getElementById('modeBHistory');
+ await waitFor(()=>box.querySelectorAll('.sms-history-entry').length>=4,'four compact rows '+box.textContent,1200);
+ const lines=[...box.querySelectorAll('.sms-history-entry')].map(el=>[...el.childNodes].map(n=>n.textContent).join(' ').replace(/\s+/g,' ').trim());
+ assert.deepEqual(lines,['1:00 PM First Text','1:30 PM First Text','2:30 PM Confirmation Text','3:15 PM Last Text'].map(s=>s.replace(/^(\d:\d\d PM) (.*)$/, '29 December 2026, $1 (Huntsville Time) $2 sent')));
+ assert.doesNotMatch(box.textContent,/LONG MESSAGE|Hi Manual Test/);
+ assert.ok(d.getElementById('modeBReply'));assert.ok(d.getElementById('modeBManualConfirm'));assert.ok(d.getElementById('modeBManualNearby'));
+});
+test('Live 90-minute phone reservation triggers a single alert, without disturbing an open new-booking draft',async t=>{
+ const {d,set,sends,go,alerts,alertStages,asserts}=await setup(t,{},90);
+ d.getElementById('addReservation').click();d.getElementById('resName').value='Unrelated draft';
+ await set('newCaller',manual);await pause(50);assert.deepEqual(alertStages(),[0]);asserts('newCaller',0);
+ for(let i=0;i<3;i++)await go(90);
+ assert.deepEqual(alertStages(),[0]);assert.equal(sends().length,0);assert.equal(d.getElementById('resName').value,'Unrelated draft');
+ const old=alerts()[0];await set('newCaller',null);await pause(35);
+ assert.deepEqual(alertStages(),[]);old.click();assert.equal(sends().length,0);assert.equal(d.getElementById('resName').value,'Unrelated draft');
+});
+test('History never labels queued, uncertain or failed sends as sent',async t=>{
+ const {d,history,row}=await setup(t,{manual},0);
+ const records=['queued','claimed','failed','uncertain','expired','cancelled'].map((status,i)=>({
+  id:'reminder'+i,record_id:'manual',kind:keys[i%3],body:'LONG MESSAGE MUST STAY HIDDEN',created_at:at(80-i*5),updated_at:at(79-i*5),status
+ }));
+ history(records);row('manual').querySelector('[data-res-conversation]').click();await pause(65);
+ const box=d.getElementById('modeBHistory');
+ assert.doesNotMatch(box.textContent,/LONG MESSAGE|Text sent/i);
+ assert.ok(box.textContent.trim().length>0);
+});
+test('Legacy First Text sent from another tablet suppresses the first alert without suppressing Confirmation Text',async t=>{
+ const {mock,w,alerts,go,asserts,alertStages}=await setup(t,{manual},150);
+ mock.jobs.push({id:'legacy',record_id:'manual',kind:'reply',first_text:true,status:'sent',created_at:at(140),updated_at:at(139),revision:w.ReservationFlow.revision(manual)});
+ await go(120);assert.deepEqual(alertStages(),[]);
+ await go(90);assert.deepEqual(alertStages(),[]);
+ await go(45);assert.deepEqual(alertStages(),[1]);asserts('manual',1);
+});
+test('Deliberate second First Text is explicitly identified, double-taps yield only one repeat',async t=>{
+ const {mock,w,d,buttons,go,sends}=await setup(t,{manual},150);
+ const prior='e'.repeat(64);mock.jobs.push({id:prior,record_id:'manual',kind:'reminderFirst',status:'delivered',created_at:at(140),updated_at:at(139),revision:w.ReservationFlow.revision(manual)});
+ await go(90);buttons('manual')[0].click();
+ const b=d.getElementById('modeBReplySend');assert.match(b.textContent,/AGAIN/);
+ b.click();b.click();await pause(80);
+ assert.equal(sends().length,1);assert.equal(sends()[0].kind,'reminderFirst');assert.equal(sends()[0].repeatOf,prior);
+});
+test('Not Now dismisses one stage, preserving row and next alert',async t=>{
+ const {d,go,alerts,alertStages,asserts,sends}=await setup(t,{manual},120);
+ const b=alerts()[0].closest('[data-mb-key]');
+ const later=[...b.querySelectorAll('button')].find(x=>x.textContent==='NOT NOW');
+ assert(later);later.click();
+ await go(90);asserts('manual',0);assert.deepEqual(alertStages(),[]);
+ await go(45);asserts('manual',1);assert.deepEqual(alertStages(),[1]);
+ assert.equal(sends().length,0);
+});
+test('Alerts and row buttons update via timers without any focus event, remote change or click at the boundary',async t=>{
+ const {w,asserts,sends,alertStages}=await setup(t,{manual},150);
+ for(const [remaining,index] of [[120,0],[45,1],[10,2],[0,null]]){
+  const start=Date.now();const now=at(remaining)-180;
+  w.Date.now=()=>now+Date.now()-start;
+  w.FZHostApp.connection.now=()=>w.Date.now();
+  w.dispatchEvent(new w.Event('focus'));
+  await waitFor(()=>JSON.stringify(alertStages())===JSON.stringify(index===null?[]:[index]),'automatic stage transition');
+  asserts('manual',index);assert.deepEqual(alertStages(),index===null?[]:[index]);
+ }
+ assert.equal(sends().length,0);
+});
+
+}

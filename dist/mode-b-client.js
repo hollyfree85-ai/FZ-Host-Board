@@ -5,7 +5,18 @@ const eligible=(r,now)=>r&&r.date===HostCore.queueDay(now)&&ReservationFlow.phon
 const consent=r=>{const c=r.smsConsent||r.online?.contactConsent;return !!c?.at&&ReservationFlow.phone(c.phone)===ReservationFlow.phone(r.phone);};
 const waitRevision=r=>JSON.stringify([r.id,r.queueDay,r.queueNumber,r.name,r.people,ReservationFlow.phone(r.phone)]);
 const smsLabel=status=>({queued:'SMS QUEUED',claimed:'SMS SENDING',sent:'SMS SENT',delivered:'SMS DELIVERED',failed:'SMS FAILED',uncertain:'SMS STATUS UNKNOWN · CHECK MOTOROLA',expired:'SMS EXPIRED',cancelled:'SMS CANCELLED'}[status]||'');
-const stage=(r,now)=>{const minutes=(HostCore.reservationTime(r.date,r.time)-now)/60000;return minutes>10&&minutes<=45?'reminder45':minutes>0&&minutes<=10?'reminder10':null;};
+const textNames={reminderFirst:'First Text',reminder45:'Confirmation Text',reminder10:'Last Text'};
+const successful=job=>job?.status==='sent'||job?.status==='delivered';
+const stage=(r,now)=>{
+ const left=HostCore.reservationTime(r.date,r.time)-now;
+ return left>45*60000?'reminderFirst':left>10*60000?'reminder45':left>0?'reminder10':null;
+};
+const jobKind=j=>j.first_text&&j.kind==='reply'?'reminderFirst':j.kind;
+const historyDate=new Intl.DateTimeFormat('en-GB',{timeZone:'America/Chicago',day:'numeric',month:'long',year:'numeric'});
+const historyTime=new Intl.DateTimeFormat('en-US',{timeZone:'America/Chicago',hour:'numeric',minute:'2-digit'});
+function historyStamp(at){
+ return Number.isFinite(at)?historyDate.format(at)+', '+historyTime.format(at).replace(/[\u202f\u00a0]/g,' ')+' (Huntsville Time)':'Time unavailable';
+}
 const canReply=(r,now)=>r&&r.date===HostCore.queueDay(now)&&ReservationFlow.phone(r.phone)&&
  !/seated|complete|no.?show|done|deleted/i.test(r.status||'');
 const validState=value=>typeof value?.online==='boolean'&&Array.isArray(value.jobs)&&Array.isArray(value.messages);
@@ -21,7 +32,7 @@ class ModeBClient{
  }
  active(generation){return !!root.document&&!this.closed&&this.owner.isEntered?.()&&generation===this.generation;}
  reset(){
-  this.clearRecovery();
+  this.clearRecovery();clearTimeout(this.stageTimer);
   this.connectBusy=null;this.deviceId='';this.deviceName='';this.storageFailed=false;this.retryRestoreAt=0;this.restoring=null;this.restoreChecked=false;
   this.generation++;this.key='';this.online=false;this.verified=false;this.pending=null;this.lastPoll=0;
   this.jobs=[];this.messages=[];this.sending.clear();this.watchedJobs.clear();this.submitted.clear();this.seen.clear();
@@ -289,18 +300,22 @@ class ModeBClient{
  job(id,kind,revision){
   const pending=this.submitted.get(id+'|'+kind);
   if(pending&&pending.revision===revision)return pending;
-  return this.jobs.find(j=>j.record_id===id&&j.kind===kind&&j.revision===revision);
+  return this.jobs.find(j=>j.record_id===id&&jobKind(j)===kind&&j.revision===revision);
  }
  waitingJob(r){return this.job(r.id,'wait',waitRevision(r));}
  statusLabel(status){return smsLabel(status)||smsLabel('uncertain');}
  isSending(id,kind){return this.sending.has(id+'|'+kind);}
- async send(id,kind,body,requestId,revision){
+ async send(id,kind,body,requestId,revision,repeatOf){
   const generation=this.generation,lock=id+'|'+kind;
   if(!this.key)throw Error('SMS NOT CONNECTED · Tap SMS · CONNECT on Reservations or Waiting List.');
   if(!this.active(generation))return null;
   if(this.sending.has(lock))return null;
   const existing=this.job(id,kind,revision);
-  if(existing&&(kind!=='reply'||['queued','claimed','uncertain'].includes(existing.status))){
+  // A repeated First Text must be a deliberate action on a known sent job.
+  // Concurrent taps on the same reminder share one server-side identity.
+  const repeat=kind==='reminderFirst'&&repeatOf&&successful(existing)&&existing.id===repeatOf;
+  if(repeatOf&&!repeat)throw Error('SMS history changed. Review the latest First Text.');
+  if(existing&&!repeat&&(kind!=='reply'||['queued','claimed','uncertain'].includes(existing.status))){
    this.owner.toast(this.statusLabel(existing.status));return null;
   }
   if(!this.verified||!this.online)throw Error('Motorola gateway is offline. Check SMS on Reservations or Waiting List.');
@@ -312,9 +327,9 @@ class ModeBClient{
    if(!consent(r))throw Error('SMS consent is not recorded for this number.');
    if(kind!=='reply'&&(!eligible(r,startedAt)||stage(r,startedAt)!==kind))throw Error('Reminder time changed. Review the current alert.');
   }
-  this.sending.add(lock);this.owner.onModeBUpdate?.();
+  this.sending.add(lock);if(textNames[kind])this.paint();this.owner.onModeBUpdate?.();
   try{
-   const result=await this.api('host/send',{id,kind,expectedRevision:revision,...(body?{body,requestId}: {})});
+   const result=await this.api('host/send',{id,kind,expectedRevision:revision,...(body?{body,requestId}: {}),...(repeat?{repeatOf}:{})});
    if(!this.active(generation))return null;
    if(!result.id||!smsLabel(result.status))throw Error('Unknown response.');
    const job={id:result.id,record_id:id,kind,revision,status:result.status,startedAt};
@@ -337,10 +352,21 @@ class ModeBClient{
   if(!current||current.done||current.smsSentAt||waitRevision(current)!==waitRevision(r)||(current.queueDay||HostCore.queueDay(current.at))!==HostCore.queueDay(this.owner.connection.now()))return this.owner.toast('Waiting list changed. Review the current guest.');
   try{return await this.send(r.id,'wait',undefined,undefined,waitRevision(r));}catch(e){this.owner.toast(e.message);}
  }
- async textReservation(id,r){
-  const now=this.owner.connection.now(),kind=eligible(r,now)&&consent(r)&&stage(r,now);
-  if(!kind)return this.reply(id,ReservationFlow.reminderText(r));
-  try{await this.send(id,kind,undefined,undefined,ReservationFlow.revision(r));}catch(e){this.owner.toast(e.message);}
+ textStage(id,r,now){
+  if(!eligible(r,now)||!consent(r))return null;
+  const kind=stage(r,now);
+  if(!kind||this.isSending(id,kind))return null;
+  const job=this.job(id,kind,ReservationFlow.revision(r));
+  if(!job||(kind==='reminderFirst'&&successful(job)))return kind;
+  return null;
+ }
+ async textReservation(id,r,kind){
+  const revision=ReservationFlow.revision(r);
+  if(this.textStage(id,r,this.owner.connection.now())!==kind){
+   this.paint();return this.owner.toast('Reminder time or status changed. Review the current buttons.');
+  }
+  if(kind==='reminderFirst')return this.reply(id,ReservationFlow.reminderText(r),this.job(id,kind,revision)?.id);
+  try{await this.send(id,kind,undefined,undefined,revision);}catch(e){this.owner.toast(e.message);}
  }
  async poll(force=false){
   const generation=this.generation;
@@ -369,11 +395,11 @@ class ModeBClient{
  card(key,title,heading,detail,actions,keys){keys.add(key);let stack=document.getElementById('reservationAlertStack');if(!stack){stack=node('div');stack.id='reservationAlertStack';stack.className='reservation-alert-stack';document.body.append(stack);}let card=[...stack.children].find(n=>n.dataset.mbKey===key);
  if(!card){card=node('aside');card.className='reservation-flow-alert';card.dataset.mbKey=key;card.setAttribute('role','alert');card.append(node('small'),node('strong'),node('p'),node('div'));card.lastChild.className='actions';stack.append(card);}
  card.children[0].textContent=title;card.children[1].textContent=heading;card.children[2].textContent=detail;
- const buttons=card.lastChild,signature=JSON.stringify(actions.map(a=>[a.label,!!a.disabled]));if(buttons.dataset.signature!==signature){buttons.dataset.signature=signature;buttons.replaceChildren();for(const action of actions){const button=node('button',action.label);button.disabled=!!action.disabled;button.onclick=action.run;buttons.append(button);}}
+ const buttons=card.lastChild,signature=JSON.stringify(actions.map(a=>[a.label,!!a.disabled]));if(buttons.dataset.signature!==signature){buttons.dataset.signature=signature;buttons.replaceChildren();for(const action of actions){const button=node('button',action.label);button.disabled=!!action.disabled;if(action.reminder)button.dataset.sendReminder=action.reminder;button.onclick=action.run;buttons.append(button);}}
  this.owner.positionReservationAlerts();}
  acknowledge(key){this.seen.add(key);try{localStorage.setItem('fz_mode_b_seen_'+key,'1');}catch(_){}this.paint();}
  wasSeen(key){try{return this.seen.has(key)||localStorage.getItem('fz_mode_b_seen_'+key)==='1';}catch(_){return this.seen.has(key);}}
- reply(id,initialBody=''){
+ reply(id,initialBody='',repeatOf){
   const r=this.owner.reservations?.[id];
   if(!r||!ReservationFlow.phone(r.phone))return this.owner.toast('Invalid customer phone.');
   if(r.date!==HostCore.queueDay(this.owner.connection.now()))return this.owner.toast('SMS is available for today’s reservations only.');
@@ -381,27 +407,73 @@ class ModeBClient{
   if(!this.verified||!this.online)return this.owner.toast('SMS OFFLINE · Motorola is not connected.');
   if(!canReply(r,this.owner.connection.now()))return this.owner.toast('Guest is no longer eligible for SMS.');
   const revision=ReservationFlow.revision(r);
-  this.owner.openDialog('Reply to Guest','<p id="modeBReplyTo"></p><textarea id="modeBReplyBody" class="field" rows="5" maxlength="900"></textarea><button id="modeBReplySend" class="primary full">SEND SMS</button><button id="modeBReplyBack" class="full">BACK TO RESERVATIONS</button>');
+  this.owner.openDialog(initialBody?'First Text':'Reply to Guest','<p id="modeBReplyTo"></p><textarea id="modeBReplyBody" class="field" rows="5" maxlength="900"></textarea><button id="modeBReplySend" class="primary full">SEND SMS</button><button id="modeBReplyBack" class="full">BACK TO RESERVATIONS</button>');
   document.getElementById('modeBReplyTo').textContent=r.name+' · '+r.phone;
   const requestId=HostCore.uid(),input=document.getElementById('modeBReplyBody'),button=document.getElementById('modeBReplySend');
   input.value=initialBody;
+  if(initialBody){
+   button.textContent=repeatOf?'SEND FIRST TEXT AGAIN':'SEND FIRST TEXT';
+   button.dataset.firstText=id;
+   button.closest('dialog')?.addEventListener('close',()=>this.paint(),{once:true});
+   // Keep the alert from covering the editor while this same text is open.
+   this.paint();
+  }
   document.getElementById('modeBReplyBack').onclick=()=>this.owner.openReservations();
   button.onclick=async()=>{
    const body=input.value.trim();if(!body||!button.isConnected||button.disabled)return;
    if(ReservationFlow.revision(this.owner.reservations?.[id])!==revision){this.owner.toast('Reservation changed. Review the current guest details before sending.');this.owner.openReservations();return;}
+   if(initialBody&&this.textStage(id,this.owner.reservations?.[id],this.owner.connection.now())!=='reminderFirst'){
+    this.paint();return this.owner.toast('First Text is no longer available. Review the current reminder.');
+   }
    button.disabled=true;
    try{
-    const result=await this.send(id,'reply',body,requestId,revision);
+    // An edited First Text still follows the same window and appears in the timeline.
+    const result=initialBody
+     ?await this.send(id,'reminderFirst',body===initialBody?undefined:body,undefined,revision,repeatOf)
+     :await this.send(id,'reply',body,requestId,revision);
     if(result&&button.isConnected&&button.closest('dialog')?.open)this.owner.openReservations();
     else if(button.isConnected)button.disabled=false;
    }
    catch(e){this.owner.toast(e.message);button.disabled=false;}
+   finally{if(initialBody)this.paint();}
   };
  }
  async conversation(id){const generation=this.generation,r=this.owner.reservations?.[id];if(!r)return;this.owner.openDialog('Guest SMS History','<div id="modeBHistory"></div><button id="modeBReply" class="primary full">REPLY</button><button id="modeBManualConfirm" class="full">MARK CONFIRMED FROM SMS</button><button id="modeBManualNearby" class="full">MARK NEARBY FROM SMS</button><button id="modeBBack" class="full">BACK TO RESERVATIONS</button>');const box=document.getElementById('modeBHistory');
  const draw=(messages,jobs)=>{
   if(!box.isConnected||!this.active(generation))return;
-  if(ReservationFlow.phone(this.owner.reservations?.[id]?.phone)!==ReservationFlow.phone(r.phone)){box.textContent='Guest changed. Open the reservation again.';return;}box.replaceChildren();for(const m of [...messages].reverse().filter(m=>m.record_ids.includes(id))){const item=node('div');item.className='panel-info';item.append(node('small',new Date(m.received_at).toLocaleString('en-US',{timeZone:'America/Chicago'})),node('p',m.body));box.append(item);}for(const j of [...jobs].reverse().filter(j=>j.record_id===id)){const item=node('div');item.append(node('p',j.kind.replace('reminder','Reminder ')+' · '+this.statusLabel(j.status)));if(j.body)item.append(node('p',j.body));box.append(item);}if(!box.children.length)box.append(node('p',this.key?'No SMS recorded.':'Connect SMS on Reservations or Waiting List to view replies.'));};
+  if(ReservationFlow.phone(this.owner.reservations?.[id]?.phone)!==ReservationFlow.phone(r.phone)){
+   box.textContent='Guest changed. Open the reservation again.';return;
+  }
+  box.replaceChildren();
+  const chat=[];
+  const when=j=>j.sent_at||j.updated_at||j.created_at||j.startedAt;
+  for(const j of jobs.filter(j=>j.record_id===id).sort((a,b)=>when(a)-when(b))){
+   const kind=jobKind(j);
+   // Older tablets saved the default First Text as an ordinary outgoing reply.
+   const name=textNames[kind]||(kind==='reply'&&j.body===ReservationFlow.reminderText(r)?textNames.reminderFirst:null);
+   if(!name){
+    if(kind==='reply')chat.push({at:when(j),label:'Host · '+this.statusLabel(j.status),body:j.body});
+    continue;
+   }
+   const status=successful(j)?'sent':({queued:'queued',claimed:'sending',failed:'failed',expired:'expired',cancelled:'cancelled'}[j.status]||'status unknown');
+   const row=node('div'),at=when(j),stamp=node('time',historyStamp(at));
+   if(Number.isFinite(at))stamp.dateTime=new Date(at).toISOString();
+   row.className='sms-history-entry'+(!successful(j)&&!['queued','claimed'].includes(j.status)?' is-problem':'');
+   row.append(stamp,document.createTextNode(' '),node('span',name+' '+status));box.append(row);
+  }
+  for(const m of messages)if(m.record_ids.includes(id))chat.push({at:m.received_at,label:'Guest',body:m.body});
+  if(!box.children.length)box.append(node('p',this.key?'No reminder texts recorded.':'Connect SMS on Reservations or Waiting List to view history.'));
+  if(chat.length){
+   const details=node('details');details.className='sms-conversation';
+   details.append(node('summary','Conversation ('+chat.length+')'));
+   for(const m of chat.sort((a,b)=>a.at-b.at)){
+    const item=node('div');item.className='panel-info';
+    item.append(node('small',historyStamp(m.at)+' · '+m.label),node('p',m.body||''));
+    details.append(item);
+   }
+   box.append(details);
+  }
+ };
  draw(this.messages.filter(m=>ReservationFlow.phone(m.phone)===ReservationFlow.phone(r.phone)),this.jobs.filter(j=>j.revision===ReservationFlow.revision(r)));
  if(this.key)void this.api('host/history',{id}).then(result=>draw(result.messages||[],result.jobs||[])).catch(()=>{
   if(box.isConnected&&this.active(generation))box.append(node('p','Could not refresh SMS history. Check Motorola.'));
@@ -410,24 +482,57 @@ class ModeBClient{
  const mark=async(field)=>{if(!confirm('Have you checked the actual SMS reply from this guest?'))return;try{await this.owner.changeReservation(id,r,(current,at)=>{if(!ReservationFlow.active(current)||current.date!==HostCore.queueDay(at))throw Error('This guest is no longer eligible.');const revision=ReservationFlow.revision(current),prior=current.guestReply?.revision===revision?current.guestReply:{};return {...current,guestReply:{...prior,revision,source:'manual',[field]:at,...(field==='nearbyAt'?{confirmedAt:at}:{})},updatedAt:at};},{modeBManualReply:true});this.owner.openReservations();}catch(e){this.owner.toast(e.message);}};
  document.getElementById('modeBManualConfirm').onclick=()=>mark('confirmedAt');document.getElementById('modeBManualNearby').onclick=()=>mark('nearbyAt');document.getElementById('modeBBack').onclick=()=>this.owner.openReservations();}
 
- paint(){const o=this.owner;if(!root.document||!o.isEntered?.())return;const now=o.connection.now(),keys=new Set();
+ paint(){
+ const o=this.owner;clearTimeout(this.stageTimer);
+ if(this.closed||!root.document||!o.isEntered?.())return;
+ const now=o.connection.now(),keys=new Set();
+ o.refreshReservationTexts?.();
+ const editor=document.querySelector('dialog[open] #modeBReplySend[data-first-text]');
+ if(editor){
+  const id=editor.dataset.firstText,r=o.reservations?.[id];
+  editor.disabled=!r||stage(r,now)!=='reminderFirst'||this.isSending(id,'reply')||this.isSending(id,'reminderFirst');
+ }
  for(const indicator of document.querySelectorAll('[data-sms-connect]'))indicator.textContent=this.online?'SMS · MOTOROLA ONLINE':this.key?'SMS · MOTOROLA OFFLINE':'SMS · CONNECT';
- const sendAction=(id,kind,revision)=>({label:'SEND SMS',disabled:this.isSending(id,kind),run:async()=>{const r=o.reservations?.[id];if(!r||ReservationFlow.revision(r)!==revision)return o.toast('Reservation changed. Review the current details.');try{await this.send(id,kind,undefined,undefined,revision);}catch(e){if(root.document&&!this.closed)o.toast(e.message);}}});
+ const sendAction=(id,kind,revision)=>({
+  label:'SEND '+textNames[kind].toUpperCase(),reminder:kind,disabled:this.isSending(id,kind),
+  run:async()=>{
+   const r=o.reservations?.[id];
+   if(!r||ReservationFlow.revision(r)!==revision)return o.toast('Reservation changed. Review the current details.');
+   if(this.textStage(id,r,o.connection.now())!==kind){this.paint();return;}
+   try{await this.send(id,kind,undefined,undefined,revision);}
+   catch(e){if(root.document&&!this.closed)o.toast(e.message);}
+  }
+ });
+ let nextBoundary=Infinity;
  for(const [id,r] of Object.entries(o.reservations||{})){
   const revision=ReservationFlow.revision(r);
   if(eligible(r,now)&&consent(r)){
+   const arrival=HostCore.reservationTime(r.date,r.time),unconfirmed='review_'+id+'_'+revision;
+   // Wake at the nearest boundary even when there are no new Firebase events.
+   // A late booking or resumed tablet shows just its current unsent stage.
+   for(const minutes of [120,45,10,0]){
+    const at=arrival-minutes*60000;
+    if(at>now){nextBoundary=Math.min(nextBoundary,at);break;}
+   }
    const k=stage(r,now),job=k&&this.job(id,k,revision),key='reminder_'+id+'_'+revision+'_'+k;
-   if(k&&!job)this.card(key,k==='reminder45'?'RESERVATION · 45 MINUTES':'RESERVATION · 10 MINUTES',r.name,r.people+' guests · '+r.time+' · '+r.phone,[sendAction(id,k,revision)],keys);
-   else if(k&&job&&!['sent','delivered'].includes(job.status)){
+   const due=k&&arrival-now<=120*60000;
+   const composing=k==='reminderFirst'&&editor?.dataset.firstText===id;
+   if(due&&!job&&!composing&&!this.seen.has(key)){
+    const detail=r.people+' guests · '+ReservationFlow.appointmentLabel(r)+' · '+r.phone;
+    const actions=[sendAction(id,k,revision),{label:'NOT NOW',run:()=>{this.seen.add(key);this.paint();}}];
+    const remaining=Math.ceil((arrival-now)/60000);
+    const timeLeft=remaining===120?'2 HOURS':remaining+' MINUTE'+(remaining===1?'':'S');
+    this.card(key,'RESERVATION · '+timeLeft+' LEFT',r.name,detail,actions,keys);
+   }else if(k&&job&&!successful(job)){
     const resultKey=key+'_'+job.status;
-    this.card(resultKey,this.statusLabel(job.status),r.name,r.people+' guests · '+r.time+' · '+r.phone,[{label:'GOT IT',run:()=>this.acknowledge(resultKey)}],keys);
+    this.card(resultKey,textNames[k]+' · '+this.statusLabel(job.status),r.name,r.people+' guests · '+r.time+' · '+r.phone,[{label:'GOT IT',run:()=>this.acknowledge(resultKey)}],keys);
    }
    const reply=r.guestReply?.revision===revision?r.guestReply:{};
-   const arrival=HostCore.reservationTime(r.date,r.time),unconfirmed='review_'+id+'_'+revision;
    if(now>=arrival&&now-arrival<3600000&&!reply.confirmedAt&&!reply.nearbyAt&&!reply.arrivedAt&&!this.wasSeen(unconfirmed))this.card(unconfirmed,'UNCONFIRMED RESERVATION',r.name,r.people+' guests · '+r.time+' · No confirmation received. Review before cancelling.',[{label:'KEEP RESERVATION',run:()=>this.acknowledge(unconfirmed)},{label:'CANCEL',run:async()=>{try{await o.changeReservation(id,r,(current,at)=>{if(!ReservationFlow.active(current)||current.guestReply?.revision===ReservationFlow.revision(current)&&(current.guestReply.confirmedAt||current.guestReply.nearbyAt||current.guestReply.arrivedAt))throw Error('Guest status changed. Review the reservation.');return {...current,status:'cancelled',cancelledAt:at,updatedAt:at};});this.acknowledge(unconfirmed);}catch(e){o.toast(e.message);}}}],keys);
   }
   for(const [changeId,change] of Object.entries(r.customerChanges||{})){const key='modified_'+id+'_'+changeId;if(change.at&&now-change.at<86400000&&!this.wasSeen(key))this.card(key,change.action==='cancel'?'CUSTOMER CANCELLED RESERVATION':'RESERVATION MODIFIED',r.name,change.before.date+' '+change.before.time+' · '+change.before.people+' guests → '+change.after.date+' '+change.after.time+' · '+change.after.people+' guests',[{label:'GOT IT',run:()=>this.acknowledge(key)}],keys);}
  }
+ if(Number.isFinite(nextBoundary))this.stageTimer=setTimeout(()=>this.paint(),Math.max(50,nextBoundary-o.connection.now()));
  for(const m of this.messages){const key='inbound_'+m.id;if(this.wasSeen(key))continue;if(HostCore.queueDay(m.received_at)!==HostCore.queueDay(now))continue;
  const matches=(m.alert_ids||m.record_ids||[]).map(id=>[id,o.reservations?.[id]]).filter(([,r])=>canReply(r,now)&&ReservationFlow.phone(r.phone)===ReservationFlow.phone(m.phone));if(!matches.length)continue;
  const heading=matches.map(([,r])=>r.name+' · '+r.people+' guests · '+r.time).join(' / ');

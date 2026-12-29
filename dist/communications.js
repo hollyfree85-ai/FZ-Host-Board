@@ -53,12 +53,30 @@ class HostCommunications{
  async syncReservationSms(id){if(!this.connection.connected||typeof fetch!=='function')return;try{await fetch('https://juicy-huntsville-reservations.hollyfree85.chatgpt.site/api/sms/sync?id='+encodeURIComponent(id),{method:'POST',signal:AbortSignal.timeout(10000)});}catch(_){} }
  async enableReservationAlerts(){if(typeof Notification==='undefined')return this.toast('This browser supports in-app reservation reminders only.');try{const granted=await Notification.requestPermission();this.refreshNotificationButton?.();this.toast(granted==='granted'?'RESERVATION NOTIFICATIONS ENABLED':'In-app reservation reminders remain active while the app is open.');}catch(e){this.toast(e.message);}}
 
- openReservationText(id){
+ updateReservationTexts(card,r,now){
+  const kind=r&&this.modeB?.textStage(card.dataset.resRow,r,now);
+  for(const button of card.querySelectorAll('[data-res-sms]')){
+   const disabled=button.dataset.resSms!==kind;
+   if(button.disabled!==disabled)button.disabled=disabled;
+  }
+ }
+ refreshReservationTexts(){
+  const list=document.getElementById('reservationList');if(!list)return;
+  const now=this.connection.now();
+  for(const card of list.querySelectorAll('[data-res-row]')){
+   this.updateReservationTexts(card,this.reservations?.[card.dataset.resRow],now);
+  }
+ }
+ openReservationText(id,kind){
   const r=this.reservations?.[id];
   if(!ReservationFlow.active(r))return this.toast('This reservation is no longer active.');
   if(!ReservationFlow.phone(r.phone))return this.toast('Add a valid US phone number to this reservation first.');
   if(!this.modeB)return this.toast('SMS unavailable.');
-  this.modeB.textReservation(id,r);
+  if(!kind||this.modeB.textStage(id,r,this.connection.now())!==kind){
+   this.refreshReservationTexts();
+   return this.toast('Check the current reminder before sending.');
+  }
+  this.modeB.textReservation(id,r,kind);
  }
  reservationStamp(r){return r?JSON.stringify(['date','time','name','people','phone','email','table','note','at','updatedAt','status','deletedAt'].map(k=>r[k]??null)):'';}
  reservationFeedback(message,error=false){
@@ -141,7 +159,7 @@ class HostCommunications{
  showReservationPage(){
   const $=id=>document.getElementById(id),page=$('reservations'),e=this.escape;
   if(!page||this.guestListsPaused)return;
-  if(page.firstElementChild){this.refreshNotificationButton();this.drawReservations();return;}
+  if(page.firstElementChild){this.refreshNotificationButton();this.drawReservations();this.refreshReservationTexts();return;}
   this.reservationPageDay=this.connection.state.day;
   page.innerHTML=`
    <div class="res-heading">
@@ -291,7 +309,6 @@ class HostCommunications{
   const label=ReservationFlow.appointmentLabel(r);
   const match=label.match(/^(.*),\s+(\d{1,2}:\d\d\s+[AP]M)$/);
   const date=match?match[1]:r.date,time=match?match[2]:r.time;
-  const canText=active&&ReservationFlow.phone(r.phone);
   card.innerHTML=`
    <div class="res-overview">
     <div class="res-when"><strong>${e(time)}</strong><span>${e(date)}</span></div>
@@ -302,16 +319,25 @@ class HostCommunications{
    </div>
    ${r.note?'<p class="res-note"><b>Notes</b> '+e(r.note)+'</p>':''}
    <div class="res-actions">
-    <div class="res-buttons"><button data-res-text="${key}" ${canText?'':'disabled title="An active reservation with a US phone number is required."'}>Text guest</button><button data-res-conversation="${key}">SMS history</button></div>
+    <div class="res-buttons res-texts" role="group" aria-label="Reservation texts for ${e(r.name)}">
+     <button type="button" data-res-text="${key}" data-res-sms="reminderFirst" disabled>First Text</button>
+     <button type="button" data-res-text="${key}" data-res-sms="reminder45" disabled>Confirmation Text</button>
+     <button type="button" data-res-text="${key}" data-res-sms="reminder10" disabled>Last Text</button>
+     <button data-res-conversation="${key}">SMS history</button>
+    </div>
     <div class="res-buttons"><button data-res-details="${key}">Details</button><button data-res-edit="${key}">Edit</button><button class="primary" data-res-done="${key}" ${ReservationQuota.released(r)?'disabled':''}>Done</button><button data-res-delete="${key}">Delete</button></div>
    </div>`;
   const button=attr=>card.querySelector('[data-res-'+attr+']');
   const shown=ReservationFlow.revision(r);
-  button('text').onclick=()=>{
-   if(!card.isConnected||shown!==ReservationFlow.revision(this.reservations?.[id]))return this.toast('Reservation changed. Review the current details.');
-   if(card.classList.contains('editing'))return this.toast('Save the reservation changes before sending.');
-   this.openReservationText(id);
-  };
+  this.updateReservationTexts(card,r,this.connection.now());
+  for(const text of card.querySelectorAll('[data-res-sms]')){
+   const kind=text.dataset.resSms;
+   text.onclick=()=>{
+    if(!card.isConnected||shown!==ReservationFlow.revision(this.reservations?.[id]))return this.toast('Reservation changed. Review the current details.');
+    if(card.classList.contains('editing'))return this.toast('Save the reservation changes before sending.');
+    this.openReservationText(id,kind);
+   };
+  }
   button('conversation').onclick=()=>this.modeB?.conversation(id);
   button('details').onclick=()=>this.openReservationDetails(id);
   button('edit').onclick=()=>this.editReservation(card,id,r);
