@@ -4,8 +4,8 @@ const el=id=>document.getElementById(id),form=el('waiting-form'),KEY='juicy_gues
 const storage={read(){try{return JSON.parse(sessionStorage.getItem(KEY));}catch{return null;}},write(value){try{sessionStorage.setItem(KEY,JSON.stringify(value));}catch{}}};
 const uuid=()=>crypto.randomUUID?crypto.randomUUID():([1e7]+-1e3+-4e3+-8e3+-1e11).replace(/[018]/g,c=>(c^crypto.getRandomValues(new Uint8Array(1))[0]&15>>c/4).toString(16));
 let pending=storage.read(),saving=false;
-const day=()=>{const p=Object.fromEntries(new Intl.DateTimeFormat('en-CA',{timeZone:'America/Chicago',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',hourCycle:'h23'}).formatToParts(new Date()).map(x=>[x.type,x.value]));const d=new Date(p.year+'-'+p.month+'-'+p.day+'T12:00:00Z');if(+p.hour<4)d.setUTCDate(d.getUTCDate()-1);return d.toISOString().slice(0,10);};
-function showConfirmed(data){el('confirmed-name').textContent=data.name;el('confirmed-people').textContent=data.people+(data.people===1?' guest':' guests');el('confirmed-phone').textContent=data.phone;el('form-panel').hidden=true;el('confirmation').hidden=false;el('confirmation').focus();}
+const day=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Chicago',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+function showConfirmed(data){const number=el('confirmed-number');if(number)number.textContent=Number.isSafeInteger(pending?.queueNumber)?'#'+String(pending.queueNumber).padStart(3,'0'):'Please check with our host team';el('confirmed-name').textContent=data.name;el('confirmed-people').textContent=data.people+(data.people===1?' guest':' guests');el('confirmed-phone').textContent=data.phone;el('form-panel').hidden=true;el('confirmation').hidden=false;el('confirmation').focus();}
 if(pending?.day!==day()){pending=null;storage.write(null);}else if(pending?.confirmed&&pending.data)showConfirmed(pending.data);else if(pending?.data){for(const key of ['name','people','phone'])el(key).value=pending.data[key];}
 async function request(path,init={}){const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),25000);try{const response=await fetch(API+path,{...init,signal:controller.signal,cache:'no-store'}),result=await response.json();if(!response.ok){const error=Error(result.error||'Please try again shortly.');error.status=response.status;throw error;}return result;}finally{clearTimeout(timer);}}
 form.addEventListener('submit',async event=>{
@@ -20,7 +20,7 @@ form.addEventListener('submit',async event=>{
   const session=await request('/api/session?id='+encodeURIComponent(pending.id));
   const result=await request('/api/wait',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...data,day:pending.day,requestId:pending.id,token:session.token,website:el('website').value})});
   if(result.status!=='joined')throw Error('We could not confirm the save. Please try again with the same details.');
-  pending.confirmed=true;storage.write(pending);showConfirmed(data);
+  pending.confirmed=true;pending.queueNumber=result.queueNumber;storage.write(pending);showConfirmed(data);
  }catch(error){if(error.status===400||error.status===429){pending=null;storage.write(null);}el('error').textContent=['AbortError','TypeError'].includes(error.name)?'Connection interrupted. Please retry with the same details or check with our host team. Your details will not be added twice.':error.message;el('error').hidden=false;el('status').textContent='Not confirmed. Please review the message and retry.';}
  finally{saving=false;el('submit').disabled=false;el('submit').textContent='Join Waiting List →';}
 });

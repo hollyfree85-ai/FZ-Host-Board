@@ -24,7 +24,7 @@ function assess({records={},date,time,people,excludeId='',now}){
  // A table assignment, non-time edit or Undo keeps the original reservation time.
  if(!current||current.date!==date||current.time!==time){
   if(!u.slot)return {...base,reason:'invalid',message:holidayHours[date]?.message||'Choose a time between 11 AM and '+([5,6].includes(weekday(date))?'10:20 PM':'9:20 PM')+' (Huntsville time).'};
-  if(now!==undefined&&[4,5,6,0].includes(weekday(date))&&arrival-now<30*60*1000)return {...base,reason:'lead-time',message:'Thursday through Sunday, reserve at least 30 minutes before arrival. Choose a later time.'};
+  if(now!==undefined&&arrival-now<120*60*1000)return {...base,reason:'lead-time',message:'Reserve at least 2 hours before arrival. Choose a later time.'};
  }
  // Reservations record intent. READY tables, combinations and servers are checked
  // when the host actually seats the party, never while saving a reservation.

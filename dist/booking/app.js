@@ -84,10 +84,35 @@ form.addEventListener('submit',async event=>{
   confirmed=result;details=data;
   const prettyDate=new Intl.DateTimeFormat('en-US',{timeZone:'America/Chicago',dateStyle:'full'}).format(result.arrival),prettyTime=new Intl.DateTimeFormat('en-US',{timeZone:'America/Chicago',timeStyle:'short'}).format(result.arrival);
   const list=el('confirmation-details');for(const [key,value]of [['Guest',data.name],['Party size',data.people+' guests'],['Date',prettyDate],['Time',prettyTime+' · Huntsville'],['Contact',data.phone||data.email]]){const dt=document.createElement('dt'),dd=document.createElement('dd');dt.textContent=key;dd.textContent=value;list.append(dt,dd);}
-  el('reference').textContent=result.reference;el('booking-panel').hidden=true;el('confirmation').hidden=false;el('confirmation').focus();el('confirmation').scrollIntoView({block:'start',behavior:'smooth'});
+  el('reference').textContent=result.reference;if(result.manageCode){el('manage-code').textContent=result.manageCode;el('manage-code-line').hidden=false;}el('booking-panel').hidden=true;el('confirmation').hidden=false;el('confirmation').focus();el('confirmation').scrollIntoView({block:'start',behavior:'smooth'});
   pending=null;storage.write(null);
  }catch(error){if(pending){pending.uncertain=error.confirmationUnknown!==false;storage.write(pending);}el('form-error').textContent=error.message==='Failed to fetch'?'Connection interrupted. Please retry with the same details; retrying will not create a duplicate.':error.message;el('form-error').hidden=false;el('save-status').textContent='Not confirmed. Please review the message and retry.';void checkAvailability();}
  finally{saving=false;submitState();}
 });
 el('print').onclick=()=>window.print();
 el('calendar').onclick=()=>{if(!confirmed)return;const stamp=at=>new Date(at).toISOString().replace(/[-:]/g,'').replace(/\.\d{3}Z/,'Z');const escape=s=>String(s).replace(/\\/g,'\\\\').replace(/\r?\n/g,'\\n').replace(/[,;]/g,'\\$&');const content=['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//The Juicy Seafood Huntsville//Reservations//EN','BEGIN:VEVENT','UID:'+confirmed.reference+'@juicy-huntsville','DTSTAMP:'+stamp(Date.now()),'DTSTART:'+stamp(confirmed.arrival),'DTEND:'+stamp(confirmed.arrival+7200000),'SUMMARY:Reservation at The Juicy Seafood Huntsville','LOCATION:The Juicy Seafood & Bar - Huntsville Alabama','DESCRIPTION:'+escape(details.name+' · '+details.people+' guests. Confirmation: '+confirmed.reference),...['PT1H','PT30M'].flatMap(t=>['BEGIN:VALARM','TRIGGER:-'+t,'ACTION:DISPLAY','DESCRIPTION:Upcoming reservation at The Juicy Seafood Huntsville','END:VALARM']),'END:VEVENT','END:VCALENDAR',''].join('\r\n');const url=URL.createObjectURL(new Blob([content],{type:'text/calendar;charset=utf-8'})),a=document.createElement('a');a.href=url;a.download='Juicy-Seafood-Reservation.ics';a.click();setTimeout(()=>URL.revokeObjectURL(url),10000);};
+
+ // Self-service uses only the public, rate-limited API; no direct guest database access.
+ if(el('manage-lookup')){
+ let managed=null,manageBusy=false;
+ const status=message=>{el('manage-status').textContent=message;};
+ async function manageRequest(action){
+  const requestId=uuid(),sessionResponse=await fetch(API+'/api/session?id='+encodeURIComponent(requestId),{cache:'no-store'}),session=await sessionResponse.json();
+  if(!sessionResponse.ok)throw Error(session.error||'Please try again.');
+  const payload={action,phone:el('manage-phone').value.trim(),code:el('manage-key').value.trim(),requestId,token:session.token};
+  if(action!=='find')Object.assign(payload,{version:managed.version,date:el('manage-date').value,time:el('manage-time').value,people:Number(el('manage-people').value)});
+  const response=await fetch(API+'/api/manage',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)}),result=await response.json();
+  if(!response.ok)throw Error(result.error||'Please try again.');return result;
+ }
+ async function manage(action){if(manageBusy)return;manageBusy=true;status('Checking reservation…');
+  try{
+   const r=await manageRequest(action);managed=r;el('manage-name').textContent=r.name;
+   el('manage-date').value=r.date;el('manage-time').value=r.time;el('manage-people').value=r.people;
+   el('manage-edit').hidden=r.status==='cancelled';status(action==='cancel'?'Reservation cancelled.':action==='save'?'Changes saved. Please keep your original manage code.':'Reservation found.');
+  }catch(error){managed=null;el('manage-edit').hidden=true;status(error.message);}finally{manageBusy=false;}
+ }
+ el('manage-lookup').onsubmit=e=>{e.preventDefault();void manage('find');};
+ el('manage-edit').onsubmit=e=>{e.preventDefault();if(managed)void manage('save');};
+ el('manage-cancel').onclick=()=>{if(managed&&confirm('Cancel this reservation?'))void manage('cancel');};
+ for(const id of ['manage-phone','manage-key'])el(id).oninput=()=>{managed=null;el('manage-edit').hidden=true;};
+ }

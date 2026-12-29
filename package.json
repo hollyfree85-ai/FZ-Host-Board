@@ -1,6 +1,6 @@
 {
   "name": "fz-host-board-next",
-  "version": "1.2.134",
+  "version": "1.2.135",
   "private": true,
   "description": "Realtime host Board and Floor with atomic party operations",
   "scripts": {

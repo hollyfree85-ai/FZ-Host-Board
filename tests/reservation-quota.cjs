@@ -56,19 +56,19 @@ test('Huntsville holiday seating times include first and last minute only on the
  }
  assert(Q.windowFor('2027-12-24','22:20'));assert(Q.windowFor('2027-12-25','11:00'));
 });
-test('Thu through Sun require 30 full minutes in Huntsville including a winter Friday and summer Sunday',()=>{
+test('Every day requires 120 full minutes in Huntsville including a winter Friday and summer Sunday',()=>{
  for(const [day,arrival] of [['2026-12-24','2026-12-25T01:00Z'],['2026-12-25','2026-12-26T01:00Z'],['2026-12-26','2026-12-27T01:00Z'],['2026-12-27','2026-12-28T01:00Z'],['2027-06-20','2027-06-21T00:00Z']]){
-  const cutoff=Date.parse(arrival)-1800000;
+  const cutoff=Date.parse(arrival)-7200000;
   const check=at=>Q.assess({date:day,time:'19:00',people:6,now:at});
   assert.equal(check(cutoff).available,true,day);assert.equal(check(cutoff+1).reason,'lead-time',day);assert.equal(check(cutoff+60000).available,false,day);
  }
- for(const day of ['2026-12-21','2026-12-22','2026-12-23'])assert.equal(Q.assess({date:day,time:'19:00',people:6,now:C.reservationTime(day,'18:59')}).available,true);
+ for(const day of ['2026-12-21','2026-12-22','2026-12-23'])assert.equal(Q.assess({date:day,time:'19:00',people:6,now:C.reservationTime(day,'18:59')}).available,false);
 });
 test('manual saves recheck the clock on transaction retry and preserve old assignments and Undo',async()=>{
  const vm=require('node:vm'),ctx={ReservationQuota:Q,HostCore:C};
  vm.runInNewContext(require('node:fs').readFileSync(require.resolve('../dist/communications.js'),'utf8'),ctx);
  const reservation={date:'2026-12-24',time:'19:00',people:6},old={...reservation,time:'20:00',status:'deleted'};
- const board={live:{},config:{},reservations:{old}},cutoff=Date.parse('2026-12-25T00:30Z');
+ const board={live:{},config:{},reservations:{old}},cutoff=Date.parse('2026-12-24T23:00Z');
  let clock=cutoff;
  const instance=Object.create(ctx.HostCommunications.prototype);
  instance.syncReservationSms=()=>{};
@@ -78,7 +78,7 @@ test('manual saves recheck the clock on transaction retry and preserve old assig
   const retried=fn(board);if(retried)Object.assign(board,retried);
   return {committed:!!retried};
  }};
- await assert.rejects(instance.changeReservation('new',null,()=>reservation),/30 minutes/);
+ await assert.rejects(instance.changeReservation('new',null,()=>reservation),/2 hours/);
  assert(!board.reservations.new);
  await instance.changeReservation('old',old,r=>({...r,status:'scheduled'}));
  await instance.changeReservation('old',board.reservations.old,r=>({...r,table:'A1'}));

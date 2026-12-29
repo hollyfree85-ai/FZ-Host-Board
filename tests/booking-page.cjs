@@ -23,7 +23,7 @@ test('holiday opening and last seating follow Huntsville dates, reverting to reg
   assert.equal(date.min,'2026-12-24');
   assert.match(notice.textContent,/Dec 24 · 11:00 AM – 8:00 PM\. Last seating at 7:00 PM/);
   assert.match(notice.textContent,/Dec 25 · 12:00 PM – 10:00 PM\. Last seating at 9:00 PM/);
-  assert.match(d.getElementById('booking-panel').textContent,/Thursday through Sunday, reserve at least 30 minutes in advance/);
+  assert.match(d.getElementById('booking-panel').textContent,/Reserve at least 2 hours in advance every day/);
   p.setAvailable(true);
   for(const [day,first,last,before,after] of [
    ['2026-12-24','11:00','19:00','10:59','19:01'],

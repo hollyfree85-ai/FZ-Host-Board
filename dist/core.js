@@ -22,6 +22,28 @@ function reservationUndoExpiry(r){return r?.status==='deleted'&&Number.isFinite(
 function reservationUndoAvailable(r,now){const expiry=reservationUndoExpiry(r);return expiry!==null&&now<expiry;}
 function reservationUndoExpired(r,now){const expiry=reservationUndoExpiry(r);return expiry!==null&&now>=expiry;}
 function emptyShift(){return {formation:'',rows:[],assignments:{}};}
+// Waiting list has a separate calendar-day counter; Floor and shifts keep their existing day.
+function queueDay(at=Date.now()){return new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Chicago',year:'numeric',month:'2-digit',day:'2-digit'}).format(at);}
+function prepareWaiting(s,at){
+ const today=queueDay(at),oldest=new Date(today+'T12:00:00Z');oldest.setUTCDate(oldest.getUTCDate()-13);
+ const first=oldest.toISOString().slice(0,10);
+ s.waiting=s.waiting||{};s.waitingHistory=Object.fromEntries(Object.entries(s.waitingHistory||{}).filter(([,r])=>(r.queueDay||queueDay(r.at))>=first));
+ s.waitingCounters=Object.fromEntries(Object.entries(s.waitingCounters||{}).filter(([d])=>d>=first));
+ // Assign numbers to legacy entries once in chronological order before allocating new ones.
+ for(const r of [...Object.values(s.waiting),...Object.values(s.waitingHistory)].sort((a,b)=>a.at-b.at||String(a.id).localeCompare(String(b.id)))){
+  const d=r.queueDay||queueDay(r.at);r.queueDay=d;
+  if(Number.isSafeInteger(r.queueNumber)&&r.queueNumber>0)s.waitingCounters[d]=Math.max(s.waitingCounters[d]||0,r.queueNumber);
+ }
+ for(const r of Object.values(s.waiting).sort((a,b)=>a.at-b.at||String(a.id).localeCompare(String(b.id)))){
+  const d=r.queueDay;
+  if(!Number.isSafeInteger(r.queueNumber)||r.queueNumber<1)r.queueNumber=s.waitingCounters[d]=(s.waitingCounters[d]||0)+1;
+  if(r.done||d<today){s.waitingHistory[r.id]={...r,status:r.done?'seated':'expired',finishedAt:r.finishedAt||at};delete s.waiting[r.id];}
+ }
+ return today;
+}
+function addWaiting(s,r,at){const d=prepareWaiting(s,at);const n=(s.waitingCounters[d]||0)+1;s.waitingCounters[d]=n;s.waiting[r.id]={...r,queueDay:d,queueNumber:n};return s.waiting[r.id];}
+function finishWaiting(s,id,status,at,actor){prepareWaiting(s,at);const r=s.waiting[id];if(!r)fail('This guest is no longer waiting.','CONFLICT');s.waitingHistory[id]={...r,status,finishedAt:at,actor:String(actor||'Host').slice(0,80)};delete s.waiting[id];}
+function preserveWaiting(old,next,at){if(!old.waiting&&!old.waitingHistory&&!old.waitingCounters)return;prepareWaiting(old,at);next.waiting=old.waiting;next.waitingHistory=old.waitingHistory;next.waitingCounters=old.waitingCounters;const today=queueDay(at);next.guestWaitingReceipts=Object.fromEntries(Object.entries(old.guestWaitingReceipts||{}).filter(([,r])=>queueDay(r.at)===today));}
 function initial(config,at=Date.now()){return {schema:1,day:dayAt(at),revision:0,updatedAt:at,shifts:{AM:emptyShift(),PM:emptyShift()},tables:Object.fromEntries(config.tables.map(t=>[t.id,{status:'ready'}])),parties:{},undo:{},receipts:{},tableHistory:{}};}
 function normalize(raw,config){const s=copy(raw||initial(config));s.shifts=s.shifts||{};for(const sh of ['AM','PM']){const b=s.shifts[sh]||(s.shifts[sh]=emptyShift());b.rows=list(b.rows);b.assignments=b.assignments||{};b.rows.forEach(r=>{r.entries=list(r.entries);r.barAuto=r.barAuto!==false;});removeJoinOffsets(b,s.undo,sh);syncSectionAssignments(b,config);}s.tables=s.tables||{};for(const t of config.tables)s.tables[t.id]=s.tables[t.id]||{status:'ready'};s.parties=s.parties||{};s.undo=s.undo||{};s.receipts=s.receipts||{};return s;}
 function rowOf(s,shift,id){const row=s.shifts[shift]?.rows.find(r=>r.id===id);if(!row)fail('Server row changed. Choose the server again.');return row;}
@@ -385,16 +407,17 @@ function syncServerScreen(s,cmd,now){
 }
 function reduce(raw,cmd,config,now=cmd.at){let s=normalize(raw,config);if(!cmd.id||!cmd.type||!Number.isFinite(cmd.at))fail('Invalid command.');if(s.receipts[cmd.id]||s.tableHistory?.[cmd.id])return s;if(now-cmd.at>120000&&cmd.type!=='DAILY_RESET')fail('This operation is too old. Reopen the table.','EXPIRED');
  const tableLog=s.tableHistory||{},tableBefore=tableHistoryBefore(s,cmd),tableRestore=cmd.type==='UNDO'?tableHistoryParty(s,s.undo[cmd.undoId]?.party):null;
- if(cmd.type==='DAILY_RESET'){const day=dayAt(cmd.at);if(s.day>=day)return s;s=initial(config,cmd.at);s.lastResetAt=cmd.at;}
+ if(cmd.type==='DAILY_RESET'){const day=dayAt(cmd.at);if(s.day>=day)return s;const previousWaiting=s;s=initial(config,cmd.at);preserveWaiting(previousWaiting,s,cmd.at);s.lastResetAt=cmd.at;}
  else{
  if(cmd.day!==s.day||dayAt(cmd.at)!==s.day)fail('The operational day changed. Reload before retrying.','DAY_CHANGED');const sh=cmd.shift||'PM';if(!s.shifts[sh])fail('Choose AM or PM.');const b=s.shifts[sh];
  function checkSeatingLimit(shift,ids,people,row,backupFormation){
   checkPartyLimit(s.shifts[shift],config,ids,people,row,backupFormation,barPartyLimit(s.day,shift));
  }
  switch(cmd.type){
- case 'WAIT_SAVE':{const name=String(cmd.name||'').trim(),phone=String(cmd.phone||'').trim();if(!name||name.length>100)fail('Enter a guest name (maximum 100 characters).');if(!/^[+()0-9 .-]+$/.test(phone)||phone.replace(/\D/g,'').length<10||phone.replace(/\D/g,'').length>15)fail('Enter a valid phone number (10–15 digits).');s.waiting=s.waiting||{};if(Object.keys(s.waiting).length>=200)fail('Waiting list is full. Remove completed parties first.');s.waiting[cmd.id]={id:cmd.id,name,phone,people:countPeople(cmd.people),at:cmd.at};break;}
+ case 'WAIT_SAVE':{const name=String(cmd.name||'').trim(),phone=String(cmd.phone||'').trim();if(!name||name.length>100)fail('Enter a guest name (maximum 100 characters).');if(!/^[+()0-9 .-]+$/.test(phone)||phone.replace(/\D/g,'').length<10||phone.replace(/\D/g,'').length>15)fail('Enter a valid phone number (10–15 digits).');prepareWaiting(s,cmd.at);if(Object.keys(s.waiting).length>=200)fail('Waiting list is full. Remove completed parties first.');addWaiting(s,{id:cmd.id,name,phone,people:countPeople(cmd.people),at:cmd.at},cmd.at);break;}
  case 'WAIT_STATUS':{const r=s.waiting?.[cmd.waitId];if(!r)fail('This guest was already removed.','CONFLICT');if(typeof cmd.done!=='boolean')fail('Choose Done or Undone.');r.done=cmd.done;break;}
- case 'WAIT_REMOVE':{s.waiting=s.waiting||{};if(!s.waiting[cmd.waitId])fail('This guest was already removed.','CONFLICT');delete s.waiting[cmd.waitId];break;}
+ case 'WAIT_FINISH':{if(!['seated','cancelled'].includes(cmd.status))fail('Invalid waiting status.');finishWaiting(s,cmd.waitId,cmd.status,cmd.at,cmd.actor);break;}
+ case 'WAIT_REMOVE':{finishWaiting(s,cmd.waitId,'cancelled',cmd.at,cmd.actor);break;}
  case 'SCREEN_INIT':break;
  case 'PM_SHIFT_START':
  case 'CLOSING_SHIFT':{
@@ -581,7 +604,7 @@ function reduce(raw,cmd,config,now=cmd.at){let s=normalize(raw,config);if(!cmd.i
  const tableChanges=tableHistoryChanges(tableBefore,s,cmd,tableRestore);if(tableChanges.length)s.tableHistory[cmd.id]={day:s.day,at:cmd.at,sequence:Object.keys(s.tableHistory).length+1,changes:tableChanges};
  s.revision=(s.revision||0)+1;s.updatedAt=cmd.at;s.receipts[cmd.id]={type:cmd.type,at:cmd.at};for(const id of Object.keys(s.receipts).sort((a,z)=>s.receipts[z].at-s.receipts[a].at).slice(80))delete s.receipts[id];for(const board of Object.values(s.shifts))syncSectionAssignments(board,config);syncServerScreen(s,cmd,now);return validate(s);
 }
-return {shiftAnnouncements,pmStartCooldown,shiftFormation,openSectionOptions,startingTurns,rotationTurns,rowHasSection,sharedSections,fixedSection,tableRows,tableSectionLabel,syncSectionAssignments,sectionFor,isBarSection,barPartyLimit,partyLimit,checkPartyLimit,tableHistoryRows,historyRows,historyStart,historyDayCount,resetBoardDay,reservationUndoExpiry,reservationUndoAvailable,reservationUndoExpired,cutTimeLabel,cutTimeAt,scheduledCuts,placeSectionLabels,copy,list,canonical,staffName,uid,dayAt,reservationTime,reservationDue,initial,normalize,rowOf,autoSkip,slots,sectionOrder,rotationRows,boardTableCount,boardRotationRows,nextBoardRow,recoveryMs,latestSeating,deferredTurn,partyFor,members,risk,reduce,validate};
+return {queueDay,prepareWaiting,addWaiting,finishWaiting,shiftAnnouncements,pmStartCooldown,shiftFormation,openSectionOptions,startingTurns,rotationTurns,rowHasSection,sharedSections,fixedSection,tableRows,tableSectionLabel,syncSectionAssignments,sectionFor,isBarSection,barPartyLimit,partyLimit,checkPartyLimit,tableHistoryRows,historyRows,historyStart,historyDayCount,resetBoardDay,reservationUndoExpiry,reservationUndoAvailable,reservationUndoExpired,cutTimeLabel,cutTimeAt,scheduledCuts,placeSectionLabels,copy,list,canonical,staffName,uid,dayAt,reservationTime,reservationDue,initial,normalize,rowOf,autoSkip,slots,sectionOrder,rotationRows,boardTableCount,boardRotationRows,nextBoardRow,recoveryMs,latestSeating,deferredTurn,partyFor,members,risk,reduce,validate};
 });
 
 
