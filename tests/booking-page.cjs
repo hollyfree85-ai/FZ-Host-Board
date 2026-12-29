@@ -92,3 +92,54 @@ test('Manage uses the selected arrival day and preserves only the exact original
   assert.deepEqual(p.errors,[]);
  }finally{p.dom.window.close();}
 });
+test('print shows a confirmed reservation and its own codes without lookup fields or app controls',async()=>{
+ for(const phone of ['2565550198','']){
+  const p=await page({value:'2026-12-29T04:00:00Z'});
+  try{
+   const w=p.w,d=w.document,by=id=>d.getElementById(id);
+   const code=phone?'ABCDEF0123456789':'',reference='web_0123456789abcd';
+   const email=phone?'':'guest@example.com';
+   p.setAvailable(true);
+   for(const [id,value] of Object.entries({name:'Test Guest',date:'2027-01-08',time:'12:30',phone,email}))by(id).value=value;
+   by('check-availability').click();await pause(10);
+   w.fetch=async url=>({ok:true,json:async()=>url.includes('/api/session')?{token:'fixture'}:{
+    status:'confirmed',reference,arrival:Date.parse('2027-01-08T18:30:00Z'),manageCode:code}});
+   by('booking-form').dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));await pause(15);
+   assert.equal(by('confirmation').hidden,false);
+   assert.equal(by('manage-code-line').hidden,!code);
+   const visible=element=>{
+    for(let n=element;n;n=n.parentElement)if(n.hidden||w.getComputedStyle(n).display==='none')return false;
+    return true;
+   };
+   assert(visible(by('manage-reservation')));assert(visible(by('print')));
+   assert(!visible(d.querySelector('.print-help')));
+   let printed=0;w.print=()=>printed++;by('print').click();assert.equal(printed,1);
+   // JSDOM has no printer. Apply the actual print cascade as the final stylesheet.
+   const printRules=Array.from(d.styleSheets).flatMap(s=>Array.from(s.cssRules))
+    .filter(rule=>rule.media?.mediaText==='print').flatMap(rule=>Array.from(rule.cssRules,r=>r.cssText));
+   assert(printRules.length);
+   const media=d.createElement('style');media.textContent=printRules.join('\n');d.head.append(media);
+   assert(visible(d.querySelector('header .brand')));assert(visible(d.querySelector('#confirmation .print-only')));
+   assert(visible(by('confirmation-details')));assert.equal(by('reference').textContent,reference);
+   assert.match(by('confirmation-details').textContent,/Test Guest.*6 guests.*January 8, 2027.*12:30 PM/);
+   assert(by('confirmation-details').textContent.includes(phone||email));
+   assert.equal(visible(by('manage-code')),!!code);assert.equal(by('manage-code').textContent,code);
+   for(const element of d.querySelectorAll('#manage-reservation, form, input, button, .text-button, .intro, .fine, .manage-link'))
+    assert(!visible(element),element.id||element.className||element.tagName);
+   assert.deepEqual(p.errors,[]);
+  }finally{p.dom.window.close();}
+ }
+});
+test('The manage link targets a separate, labeled form outside the restaurant hours and booking card',()=>{
+ const dom=new JSDOM(fs.readFileSync(ROOT+'/book.html','utf8'));
+ try{
+  const d=dom.window.document;
+  const manage=d.querySelector(d.querySelector('header .manage-link').hash);
+  assert.equal(manage,d.querySelector('main > #manage-reservation'));
+  assert(!manage.contains(d.querySelector('.hours')));
+  assert(d.querySelector('main > .intro .hours'));
+  assert(d.querySelector('main > .booking-card #confirmation'));
+  for(const field of manage.querySelectorAll('input'))assert.equal(field.labels.length,1);
+  assert(!/\.intro\s*\{[^}]*position:\s*(sticky|fixed)/i.test(fs.readFileSync(ROOT+'/booking/style.css','utf8')));
+ }finally{dom.window.close();}
+});

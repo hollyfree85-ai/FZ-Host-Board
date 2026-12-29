@@ -30,7 +30,7 @@ class ModeBClient{
   this.reset();
   try{sessionStorage.removeItem(connectionKey);}catch(_){}
   if(!root.document)return;
-  const indicator=document.getElementById('modeBStatus');if(indicator)indicator.textContent='SMS · CONNECT';
+  for(const indicator of document.querySelectorAll('[data-sms-connect]'))indicator.textContent='SMS · CONNECT';
   document.querySelectorAll('[data-mb-key]').forEach(n=>n.remove());
   const input=document.getElementById('modeBKey');if(input)input.value='';
   const detail=document.querySelector('#modeBHistory,#modeBReplyBody');
@@ -127,14 +127,14 @@ class ModeBClient{
  isSending(id,kind){return this.sending.has(id+'|'+kind);}
  async send(id,kind,body,requestId,revision){
   const generation=this.generation,lock=id+'|'+kind;
-  if(!this.key)throw Error('SMS NOT CONNECTED · Use SMS · CONNECT in Guests.');
+  if(!this.key)throw Error('SMS NOT CONNECTED · Tap SMS · CONNECT on Reservations or Waiting List.');
   if(!this.active(generation))return null;
   if(this.sending.has(lock))return null;
   const existing=this.job(id,kind,revision);
   if(existing&&(kind!=='reply'||['queued','claimed','uncertain'].includes(existing.status))){
    this.owner.toast(this.statusLabel(existing.status));return null;
   }
-  if(!this.verified||!this.online)throw Error('Motorola gateway is offline. Check SMS in Guests.');
+  if(!this.verified||!this.online)throw Error('Motorola gateway is offline. Check SMS on Reservations or Waiting List.');
   if(!this.owner.connection.connected)throw Error('Wait for LIVE before sending SMS.');
   const startedAt=this.owner.connection.now();
   if(kind!=='wait'){
@@ -183,7 +183,7 @@ class ModeBClient{
    if(this.active(generation))this.adopt(result);
   }catch(e){
    if(!this.active(generation))return;
-   if(e.status===401||e.status===403){this.disconnect();this.owner.toast('Reconnect restaurant SMS in Guests.');return;}
+   if(e.status===401||e.status===403){this.disconnect();this.owner.toast('Reconnect SMS on Reservations or Waiting List.');return;}
    this.online=false;this.verified=false;this.refreshConnect();this.paint();
   }finally{if(this.pending===request)this.pending=null;}
  }
@@ -199,7 +199,7 @@ class ModeBClient{
   const r=this.owner.reservations?.[id];
   if(!r||!ReservationFlow.phone(r.phone))return this.owner.toast('Invalid customer phone.');
   if(r.date!==HostCore.queueDay(this.owner.connection.now()))return this.owner.toast('SMS is available for today’s reservations only.');
-  if(!this.key)return this.owner.toast('SMS NOT CONNECTED · Use SMS · CONNECT in Guests.');
+  if(!this.key)return this.owner.toast('SMS NOT CONNECTED · Tap SMS · CONNECT on Reservations or Waiting List.');
   if(!this.verified||!this.online)return this.owner.toast('SMS OFFLINE · Motorola is not connected.');
   if(!canReply(r,this.owner.connection.now()))return this.owner.toast('Guest is no longer eligible for SMS.');
   const revision=ReservationFlow.revision(r);
@@ -223,7 +223,7 @@ class ModeBClient{
  async conversation(id){const generation=this.generation,r=this.owner.reservations?.[id];if(!r)return;this.owner.openDialog('Guest SMS History','<div id="modeBHistory"></div><button id="modeBReply" class="primary full">REPLY</button><button id="modeBManualConfirm" class="full">MARK CONFIRMED FROM SMS</button><button id="modeBManualNearby" class="full">MARK NEARBY FROM SMS</button><button id="modeBBack" class="full">BACK TO RESERVATIONS</button>');const box=document.getElementById('modeBHistory');
  const draw=(messages,jobs)=>{
   if(!box.isConnected||!this.active(generation))return;
-  if(ReservationFlow.phone(this.owner.reservations?.[id]?.phone)!==ReservationFlow.phone(r.phone)){box.textContent='Guest changed. Open the reservation again.';return;}box.replaceChildren();for(const m of [...messages].reverse().filter(m=>m.record_ids.includes(id))){const item=node('div');item.className='panel-info';item.append(node('small',new Date(m.received_at).toLocaleString('en-US',{timeZone:'America/Chicago'})),node('p',m.body));box.append(item);}for(const j of [...jobs].reverse().filter(j=>j.record_id===id)){const item=node('div');item.append(node('p',j.kind.replace('reminder','Reminder ')+' · '+this.statusLabel(j.status)));if(j.body)item.append(node('p',j.body));box.append(item);}if(!box.children.length)box.append(node('p',this.key?'No SMS recorded.':'Connect restaurant SMS from Guests to view recorded replies.'));};
+  if(ReservationFlow.phone(this.owner.reservations?.[id]?.phone)!==ReservationFlow.phone(r.phone)){box.textContent='Guest changed. Open the reservation again.';return;}box.replaceChildren();for(const m of [...messages].reverse().filter(m=>m.record_ids.includes(id))){const item=node('div');item.className='panel-info';item.append(node('small',new Date(m.received_at).toLocaleString('en-US',{timeZone:'America/Chicago'})),node('p',m.body));box.append(item);}for(const j of [...jobs].reverse().filter(j=>j.record_id===id)){const item=node('div');item.append(node('p',j.kind.replace('reminder','Reminder ')+' · '+this.statusLabel(j.status)));if(j.body)item.append(node('p',j.body));box.append(item);}if(!box.children.length)box.append(node('p',this.key?'No SMS recorded.':'Connect SMS on Reservations or Waiting List to view replies.'));};
  draw(this.messages.filter(m=>ReservationFlow.phone(m.phone)===ReservationFlow.phone(r.phone)),this.jobs.filter(j=>j.revision===ReservationFlow.revision(r)));
  if(this.key)void this.api('host/history',{id}).then(result=>draw(result.messages||[],result.jobs||[])).catch(()=>{
   if(box.isConnected&&this.active(generation))box.append(node('p','Could not refresh SMS history. Check Motorola.'));
@@ -233,7 +233,7 @@ class ModeBClient{
  document.getElementById('modeBManualConfirm').onclick=()=>mark('confirmedAt');document.getElementById('modeBManualNearby').onclick=()=>mark('nearbyAt');document.getElementById('modeBBack').onclick=()=>this.owner.openReservations();}
 
  paint(){const o=this.owner;if(!root.document||!o.isEntered?.())return;const now=o.connection.now(),keys=new Set();
- const indicator=document.getElementById('modeBStatus');if(indicator)indicator.textContent=this.online?'SMS · MOTOROLA ONLINE':this.key?'SMS · MOTOROLA OFFLINE':'SMS · CONNECT';
+ for(const indicator of document.querySelectorAll('[data-sms-connect]'))indicator.textContent=this.online?'SMS · MOTOROLA ONLINE':this.key?'SMS · MOTOROLA OFFLINE':'SMS · CONNECT';
  const sendAction=(id,kind,revision)=>({label:'SEND SMS',disabled:this.isSending(id,kind),run:async()=>{const r=o.reservations?.[id];if(!r||ReservationFlow.revision(r)!==revision)return o.toast('Reservation changed. Review the current details.');try{await this.send(id,kind,undefined,undefined,revision);}catch(e){if(root.document&&!this.closed)o.toast(e.message);}}});
  for(const [id,r] of Object.entries(o.reservations||{})){
   const revision=ReservationFlow.revision(r);

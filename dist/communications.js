@@ -21,7 +21,7 @@ class HostCommunications{
  async purgeExpiredReservations(){if(this.purgingReservations)return;this.purgingReservations=true;try{for(const [id,r]of Object.entries(this.reservations||{})){if(!HostCore.reservationUndoExpired(r,this.connection.now()))continue;await this.connection.ref.child('reservations/'+id).transaction(current=>HostCore.reservationUndoExpired(current,this.connection.now())?null:undefined,undefined,false);}}catch(_){}finally{this.purgingReservations=false;}}
  reservationAlertCheck(){
   if(!root.document)return;
-  void this.purgeExpiredReservations();if(document.getElementById('reservationUndoList'))this.drawReservations?.();
+  void this.purgeExpiredReservations();if(document.getElementById('modal')?.open&&document.getElementById('reservationUndoList'))this.drawReservationUndo?.();
   if(this.isEntered&&!this.isEntered()){document.getElementById('reservationAlertStack')?.remove();return;}
   const alerts=ReservationFlow.alerts(this.reservations,this.connection.now()),keys=new Set(alerts.map(a=>'fz_res_flow_'+a.key));
   for(const card of document.querySelectorAll('#reservationAlertStack [data-alert-key]'))if(!keys.has(card.dataset.alertKey))card.remove();
@@ -51,7 +51,7 @@ class HostCommunications{
   if(typeof Notification!=='undefined'&&Notification.permission==='granted')try{new Notification(alert.title,{body:alert.name+' · '+alert.people+' guests · '+ReservationFlow.appointmentLabel(alert),tag:key,silent:true,icon:'./icon-192.png'});}catch(_){}
  }
  async syncReservationSms(id){if(!this.connection.connected||typeof fetch!=='function')return;try{await fetch('https://juicy-huntsville-reservations.hollyfree85.chatgpt.site/api/sms/sync?id='+encodeURIComponent(id),{method:'POST',signal:AbortSignal.timeout(10000)});}catch(_){} }
- async enableReservationAlerts(){if(typeof Notification==='undefined')return this.toast('This browser supports in-app reservation reminders only.');try{const granted=await Notification.requestPermission();this.toast(granted==='granted'?'RESERVATION NOTIFICATIONS ENABLED':'In-app reservation reminders remain active while the app is open.');}catch(e){this.toast(e.message);}}
+ async enableReservationAlerts(){if(typeof Notification==='undefined')return this.toast('This browser supports in-app reservation reminders only.');try{const granted=await Notification.requestPermission();this.refreshNotificationButton?.();this.toast(granted==='granted'?'RESERVATION NOTIFICATIONS ENABLED':'In-app reservation reminders remain active while the app is open.');}catch(e){this.toast(e.message);}}
 
  openReservationText(id){
   const r=this.reservations?.[id];
@@ -62,8 +62,15 @@ class HostCommunications{
  }
  reservationStamp(r){return r?JSON.stringify(['date','time','name','people','phone','email','table','note','at','updatedAt','status','deletedAt'].map(k=>r[k]??null)):'';}
  reservationFeedback(message,error=false){
-  const dialog=document.getElementById('modal'),body=document.getElementById('modalBody');
-  if(dialog?.open&&body){let box=document.getElementById('reservationFeedback');if(!box){box=document.createElement('p');box.id='reservationFeedback';body.appendChild(box);}box.className='reservation-save-status'+(error?' reservation-save-error':'');box.setAttribute('role',error?'alert':'status');box.textContent=message;box.scrollIntoView({block:'nearest'});}
+  const dialog=document.getElementById('modal');
+  const body=dialog?.open?document.getElementById('modalBody'):document.querySelector('#reservations.active #resFeedbackArea');
+  if(body){
+   let box=body.querySelector('.reservation-save-status');
+   if(!box){box=document.createElement('p');box.id=dialog?.open?'reservationDialogFeedback':'reservationFeedback';body.appendChild(box);}
+   box.className='reservation-save-status'+(error?' reservation-save-error':'');
+   box.setAttribute('role',error?'alert':'status');box.textContent=message;
+   if(error)box.scrollIntoView({block:'nearest'});
+  }
   this.toast(message);
  }
  async changeReservation(id,expected,change,options={}){
@@ -105,17 +112,254 @@ class HostCommunications{
   try{await this.changeReservation(id,old,(current,at)=>action==='delete'?{...current,status:'deleted',statusBeforeDelete:current.status||'scheduled',deletedAt:at,updatedAt:at}:{...current,status:'completed',completedAt:at,updatedAt:at},guard);this.reservationFeedback(action==='delete'?'RESERVATION DELETED · UNDO AVAILABLE FOR 72 HOURS':'RESERVATION DONE');}catch(error){this.reservationFeedback(error.message,true);}
  }
 
- openReservationUndo(){const e=this.escape;this.openDialog('Undo Deleted Reservations','<p class="helper">Restore complete reservation details, including the phone number, within 3 days (72 hours) after deletion.</p><div id="reservationUndoList"></div><button id="backToReservations" class="full">BACK TO RESERVATIONS</button>');const render=()=>{const box=document.getElementById('reservationUndoList');if(!box)return;const rows=Object.entries(this.reservations||{}).filter(([,r])=>HostCore.reservationUndoAvailable(r,this.connection.now())).sort((a,b)=>(b[1].deletedAt||0)-(a[1].deletedAt||0));box.innerHTML=rows.map(([id,r])=>`<div class="panel-info"><b>${e(r.name)}</b> · ${e(r.date)} · ${e(r.time)} · ${r.people} guests<br>${e(r.phone||r.email||'No contact recorded')}<br><small>Undo expires: ${e(new Date(HostCore.reservationUndoExpiry(r)).toLocaleString('en-US',{timeZone:'America/Chicago'}))} (Huntsville)</small><button class="primary full" data-res-restore="${e(id)}">RESTORE RESERVATION</button></div>`).join('')||'<p>No deleted reservations available to restore. Reservations permanently deleted before this update may not be available.</p>';box.querySelectorAll('[data-res-restore]').forEach(b=>b.onclick=async()=>{const id=b.dataset.resRestore,old=this.reservations[id];if(old?.status!=='deleted')return this.toast('Reservation was already restored or changed.');b.disabled=true;try{await this.changeReservation(id,old,(current,at)=>{if(!HostCore.reservationUndoAvailable(current,this.connection.now()))throw Error('The 72-hour recovery period has expired.');const next={...current,status:current.statusBeforeDelete||'scheduled',updatedAt:at};delete next.deletedAt;delete next.statusBeforeDelete;return next;});this.reservationFeedback('RESERVATION RESTORED · PHONE RETAINED');render();}catch(error){b.disabled=false;this.reservationFeedback(error.message,true);}});};this.drawReservations=render;document.getElementById('backToReservations').onclick=()=>this.openReservations();render();}
- openReservationDetails(id){const r=this.reservations[id];if(!r||r.status==='deleted')return this.toast('Reservation is no longer available.');const e=this.escape,shift=this.getShift?.()||'PM',candidates=ReservationFlow.candidates(this.connection.state,this.connection.config,r,id,shift,this.reservations,this.connection.now());this.openDialog('Reservation Details',`<div class="reservation-detail-card"><h3>${e(r.name)}</h3><p class="reservation-reply-status">${e(ReservationFlow.replyStatus(r))}</p><dl>${[['Date',r.date],['Time',r.time+' · Huntsville'],['Guests',r.people],['Phone',r.phone||'Not provided'],['Email',r.email||'Not provided'],['Table',r.table||'Not assigned'],['Notes',r.note||'—'],...(r.source==='online'?[['Source','Online booking'],['Reference',id.slice(-6).toUpperCase()]]:[])].map(([label,value])=>`<dt>${e(String(label))}</dt><dd>${e(String(value))}</dd>`).join('')}</dl></div><section class="reservation-candidates"><h3>Table candidates · ${e(shift)}</h3><p class="helper">Current Floor snapshot: confirmed capacities, approved table combinations, formation, rotation and server workload. ACCEPT seats the listed guests with this server and updates Board and Floor.</p>${candidates.length?candidates.map((c,index)=>c.inactive?PartyDialog.backupCard(c,index,r.people,e,'res'):`<article><strong>${e(c.table)} · ${e(HostCore.staffName(c.server))}</strong><p>Section ${e(c.section)}<br>${c.turns} turns · ${c.activeTables} active tables · ${c.activeGuests} guests → ${c.afterGuests} with this party</p><small>${c.min===c.capacity?c.capacity:c.min+'–'+c.capacity} seats · ${e(c.seatingType)}${c.returnPriority?' · RETURN TURN':''}${c.tables.length>1?' · COMBINE THESE TABLES':''}${c.recent?' · RECENT PARTY — check workload':''}</small>${c.crossSection?`<p class="party-caution"><strong>CROSS-SECTION · Coordinate before seating.</strong><br>${e(c.servers.map(s=>s.name+' (Section '+s.section+')').join(' + '))}<br>Suggested lead: ${e(HostCore.staffName(c.server))}. ACCEPT assigns the entire party to this lead server.</p>`:''}<button class="primary party-accept" type="button" data-res-accept="${index}">ACCEPT</button></article>`).join(''):`<p>No eligible READY tables or approved combinations${r.people>12?'':' in the same section'}. Check the Floor and current formation.</p>`}<button id="refreshReservationCandidates" class="full">REFRESH TABLE CANDIDATES</button></section><p class="helper">SMS reminders require a verified, activated sender. A guest reply appears here only after it reaches our system.</p><button id="backToReservations" class="full">${this.guestListsPaused?'CLOSE':'BACK TO RESERVATIONS'}</button>`);const context={state:this.connection.state,config:this.connection.config,shift,reservationId:id,reservationSnapshot:JSON.stringify(r)};document.querySelectorAll('[data-res-server]').forEach(select=>select.onchange=()=>{document.querySelector('[data-res-accept="'+select.dataset.resServer+'"]').disabled=!select.value;});document.querySelectorAll('[data-res-accept]').forEach(button=>button.onclick=async()=>{if(this.acceptingRecommendation)return;this.acceptingRecommendation=true;document.querySelectorAll('[data-res-accept]').forEach(b=>b.disabled=true);try{const index=Number(button.dataset.resAccept),candidate=candidates[index];await this.acceptRecommendation(candidate.inactive?{...candidate,rowId:document.querySelector('[data-res-server="'+index+'"]').value}:candidate,r.people,context);}catch(error){this.toast(error.message);if(document.getElementById('modal').open&&document.getElementById('modalTitle').textContent==='Reservation Details')this.openReservationDetails(id);}finally{this.acceptingRecommendation=false;}});document.getElementById('refreshReservationCandidates').onclick=()=>this.openReservationDetails(id);document.getElementById('backToReservations').onclick=()=>this.openReservations();}
+ openReservationUndo(){const e=this.escape;this.openDialog('Undo Deleted Reservations','<p class="helper">Restore complete reservation details, including the phone number, within 3 days (72 hours) after deletion.</p><div id="reservationUndoList"></div><button id="backToReservations" class="full">BACK TO RESERVATIONS</button>');const render=()=>{const box=document.getElementById('reservationUndoList');if(!box)return;const rows=Object.entries(this.reservations||{}).filter(([,r])=>HostCore.reservationUndoAvailable(r,this.connection.now())).sort((a,b)=>(b[1].deletedAt||0)-(a[1].deletedAt||0));box.innerHTML=rows.map(([id,r])=>`<div class="panel-info"><b>${e(r.name)}</b> · ${e(r.date)} · ${e(r.time)} · ${r.people} guests<br>${e(r.phone||r.email||'No contact recorded')}<br><small>Undo expires: ${e(new Date(HostCore.reservationUndoExpiry(r)).toLocaleString('en-US',{timeZone:'America/Chicago'}))} (Huntsville)</small><button class="primary full" data-res-restore="${e(id)}">RESTORE RESERVATION</button></div>`).join('')||'<p>No deleted reservations available to restore. Reservations permanently deleted before this update may not be available.</p>';box.querySelectorAll('[data-res-restore]').forEach(b=>b.onclick=async()=>{const id=b.dataset.resRestore,old=this.reservations[id];if(old?.status!=='deleted')return this.toast('Reservation was already restored or changed.');b.disabled=true;try{await this.changeReservation(id,old,(current,at)=>{if(!HostCore.reservationUndoAvailable(current,this.connection.now()))throw Error('The 72-hour recovery period has expired.');const next={...current,status:current.statusBeforeDelete||'scheduled',updatedAt:at};delete next.deletedAt;delete next.statusBeforeDelete;return next;});this.reservationFeedback('RESERVATION RESTORED · PHONE RETAINED');render();}catch(error){b.disabled=false;this.reservationFeedback(error.message,true);}});};this.drawReservationUndo=render;document.getElementById('backToReservations').onclick=()=>this.openReservations();render();}
+ openReservationDetails(id){const r=this.reservations[id];if(!r||r.status==='deleted')return this.toast('Reservation is no longer available.');const e=this.escape,shift=this.getShift?.()||'PM',candidates=ReservationFlow.candidates(this.connection.state,this.connection.config,r,id,shift,this.reservations,this.connection.now());this.openDialog('Reservation Details',`<div class="reservation-detail-card"><h3>${e(r.name)}</h3><p class="reservation-reply-status">${e(ReservationFlow.replyStatus(r))}</p><dl>${[['Date',r.date],['Time',r.time+' · Huntsville'],['Guests',r.people],['Phone',r.phone||'Not provided'],['Email',r.email||'Not provided'],['Table',r.table||'Not assigned'],['Notes',r.note||'—'],...(r.source==='online'?[['Source','Online booking'],['Reference',id.slice(-6).toUpperCase()]]:[])].map(([label,value])=>`<dt>${e(String(label))}</dt><dd>${e(String(value))}</dd>`).join('')}</dl></div><section class="reservation-candidates"><h3>Table candidates · ${e(shift)}</h3><p class="helper">Current Floor snapshot: confirmed capacities, approved table combinations, formation, rotation and server workload. ACCEPT seats the listed guests with this server and updates Board and Floor.</p>${candidates.length?candidates.map((c,index)=>c.inactive?PartyDialog.backupCard(c,index,r.people,e,'res'):`<article><strong>${e(c.table)} · ${e(HostCore.staffName(c.server))}</strong><p>Section ${e(c.section)}<br>${c.turns} turns · ${c.activeTables} active tables · ${c.activeGuests} guests → ${c.afterGuests} with this party</p><small>${c.min===c.capacity?c.capacity:c.min+'–'+c.capacity} seats · ${e(c.seatingType)}${c.returnPriority?' · RETURN TURN':''}${c.tables.length>1?' · COMBINE THESE TABLES':''}${c.recent?' · RECENT PARTY — check workload':''}</small>${c.crossSection?`<p class="party-caution"><strong>CROSS-SECTION · Coordinate before seating.</strong><br>${e(c.servers.map(s=>s.name+' (Section '+s.section+')').join(' + '))}<br>Suggested lead: ${e(HostCore.staffName(c.server))}. ACCEPT assigns the entire party to this lead server.</p>`:''}<button class="primary party-accept" type="button" data-res-accept="${index}">ACCEPT</button></article>`).join(''):`<p>No eligible READY tables or approved combinations${r.people>12?'':' in the same section'}. Check the Floor and current formation.</p>`}<button id="refreshReservationCandidates" class="full">REFRESH TABLE CANDIDATES</button></section><p class="helper">Host sends SMS reminders through the connected Motorola. Replies appear when received.</p><button id="backToReservations" class="full">${this.guestListsPaused?'CLOSE':'BACK TO RESERVATIONS'}</button>`);const context={state:this.connection.state,config:this.connection.config,shift,reservationId:id,reservationSnapshot:JSON.stringify(r)};document.querySelectorAll('[data-res-server]').forEach(select=>select.onchange=()=>{document.querySelector('[data-res-accept="'+select.dataset.resServer+'"]').disabled=!select.value;});document.querySelectorAll('[data-res-accept]').forEach(button=>button.onclick=async()=>{if(this.acceptingRecommendation)return;this.acceptingRecommendation=true;document.querySelectorAll('[data-res-accept]').forEach(b=>b.disabled=true);try{const index=Number(button.dataset.resAccept),candidate=candidates[index];await this.acceptRecommendation(candidate.inactive?{...candidate,rowId:document.querySelector('[data-res-server="'+index+'"]').value}:candidate,r.people,context);}catch(error){this.toast(error.message);if(document.getElementById('modal').open&&document.getElementById('modalTitle').textContent==='Reservation Details')this.openReservationDetails(id);}finally{this.acceptingRecommendation=false;}});document.getElementById('refreshReservationCandidates').onclick=()=>this.openReservationDetails(id);document.getElementById('backToReservations').onclick=()=>this.openReservations();}
  openGuestBookingLink(){const url='https://hollyfree85-ai.github.io/FZ-Host-Board/book.html';this.openDialog('Guest Booking Link',`<p class="helper">Share this public link with guests. Reservations for 6 or more go directly into this Board. Guests do not need a login.</p><label for="guestBookingURL">Guest reservation link</label><input id="guestBookingURL" class="field" type="url" readonly value="${url}"><div class="actions"><button id="copyGuestBookingURL" class="primary">COPY LINK</button><a href="${url}" target="_blank" rel="noopener noreferrer" class="guest-booking-open">OPEN GUEST FORM</a></div><p class="helper">Board reminders appear 60, 30 and 15 minutes before arrival while this app is open. New online bookings also trigger an alert.</p><button id="backToReservations" class="full">BACK TO RESERVATIONS</button>`);document.getElementById('copyGuestBookingURL').onclick=async()=>{try{await navigator.clipboard.writeText(url);this.toast('GUEST BOOKING LINK COPIED');}catch{document.getElementById('guestBookingURL').select();this.toast('Select and copy the link above.');}};document.getElementById('backToReservations').onclick=()=>this.openReservations();}
- openReservations(table=''){if(this.guestListsPaused)return this.closeDialog();const e=this.escape;this.openDialog('Reservations',`<div class="reservation-toolbar"><div><label for="resDate">Date</label><input id="resDate" class="field" type="date" value="${this.connection.state.day}"></div><button id="enableReservationAlerts" class="full">ENABLE RESERVATION NOTIFICATIONS</button><p class="helper">New online bookings alert automatically. Reminders appear 60, 30 and 15 minutes before each reservation while this app is open. Allow notifications for a system alert.</p><button id="guestBookingLink" class="full">GUEST BOOKING LINK</button><button id="undoReservationDelete" class="full">UNDO DELETE · RESERVATIONS</button><button id="reservationsFromDate" class="full">SHOW FROM SELECTED DATE</button><button id="upcomingReservations" class="full">SHOW ALL UPCOMING RESERVATIONS</button></div><div id="reservationList" class="reserved-list"></div><form id="reservationForm"><h3>New Reservation · minimum 6 guests</h3><div class="reservation-form-grid"><div><label for="resName">Guest name</label><input id="resName" class="field" maxlength="100" required></div><div><label for="resTime">Time</label><input id="resTime" type="time" class="field" required></div><div><label for="resPeople">Guests</label><input id="resPeople" type="number" class="field" min="6" max="120" value="6" required></div><div><label for="resPhone">Phone · optional</label><input id="resPhone" type="tel" class="field" maxlength="30"></div><div><label for="resEmail">Email · optional</label><input id="resEmail" type="email" class="field" maxlength="254"></div><div><label for="resTable">Table · optional</label><select id="resTable" class="field"><option value="">Not assigned</option>${this.connection.config.tables.map(t=>`<option value="${e(t.id)}" ${t.id===table?'selected':''}>${e(t.id)}</option>`).join('')}</select></div><div><label for="resNote">Notes · optional</label><input id="resNote" class="field" maxlength="300"></div></div><label class="reservation-consent"><input id="resSmsConsent" type="checkbox"> Guest agreed to reservation reminder texts at this number. Message/data rates may apply; STOP to opt out.</label><button class="primary full" id="saveReservation">SAVE RESERVATION</button></form>`);let showUpcoming=true,fromDate=false;const render=()=>{const day=document.getElementById('resDate')?.value,box=document.getElementById('reservationList');if(!box)return;const rows=Object.entries(this.reservations||{}).filter(([,r])=>r.status!=='deleted'&&(fromDate?r.date>=day:showUpcoming?r.date>=this.connection.state.day:r.date===day)).sort((a,b)=>(a[1].date+' '+a[1].time).localeCompare(b[1].date+' '+b[1].time));box.innerHTML=rows.length?'<div class="reservation-table-scroll"><table class="reservation-table"><caption>Upcoming Reservations</caption><thead><tr>'+['Date','Time','Guest name','Guests','Phone','Email','Table','Notes','Guest status','Actions'].map(h=>'<th scope="col">'+h+'</th>').join('')+'</tr></thead><tbody>'+rows.map(([id,r])=>`<tr data-res-row="${e(id)}">${[['date','date'],['time','time'],['name','text'],['people','number'],['phone','tel'],['email','email'],['table','text'],['note','text']].map(([key,type])=>`<td><input aria-label="${e(key)}" data-res-field="${key}" type="${type}" value="${e(String(r[key]??''))}" ${key==='people'?'min="6" max="120"':key==='name'?'maxlength="100"':key==='phone'?'maxlength="30"':key==='email'?'maxlength="254"':key==='note'?'maxlength="300"':''} disabled>${key==='name'&&r.source==='online'?'<small class="online-reservation-label">ONLINE BOOKING</small>':''}${key==='phone'?`<button type="button" class="reservation-text-button" data-res-text="${e(id)}" ${!ReservationFlow.active(r)||!ReservationFlow.phone(r.phone)?'disabled title="An active reservation with a valid US phone number is required."':''} aria-label="Text guest">TEXT MESSAGE</button><button type="button" data-res-conversation="${e(id)}">SMS HISTORY</button>`:''}</td>`).join('')}<td class="reservation-reply-status">${e(ReservationFlow.replyStatus(r))}</td><td><div class="reservation-row-actions"><button data-res-details="${e(id)}">DETAILS</button><button class="primary" data-res-done="${e(id)}" ${ReservationQuota.released(r)?'disabled':''}>DONE</button><button data-res-edit="${e(id)}">EDIT</button><button data-res-save="${e(id)}" class="primary" disabled>SAVE</button><button data-res-delete="${e(id)}" class="danger">DELETE</button></div></td></tr>`).join('')+'</tbody></table></div>':'<p class="helper">No reservations for this date.</p>';box.querySelectorAll('[data-res-text]').forEach(b=>{
-  const id=b.dataset.resText,shown=ReservationFlow.revision(this.reservations[id]);
-  b.onclick=()=>{
-   if(!b.isConnected||shown!==ReservationFlow.revision(this.reservations?.[id]))return this.toast('Reservation changed. Review the current details.');
-   if(b.closest('tr').querySelector('[data-res-field]:enabled'))return this.toast('Save the reservation changes before sending.');
+ openReservations(){
+  this.closeDialog();
+  if(!this.guestListsPaused)this.navigate('reservations');
+ }
+ clearReservationPage(){
+  this.drawReservations=null;this.drawReservationUndo=null;this.refreshNotificationButton=null;
+  this.reservationPageDay=null;
+  document.getElementById('reservations')?.replaceChildren();
+ }
+ hasReservationDraft(){
+  const page=document.getElementById('reservations');
+  return this.reservationSaving||!!page?.querySelector('.res-record.editing, #reservationForm:not([hidden])');
+ }
+ syncReservationDay(){
+  const day=this.connection.state?.day;
+  if(this.reservationPageDay&&day&&this.reservationPageDay!==day){
+   const date=document.getElementById('resDate');
+   if(date.value===this.reservationPageDay)date.value=day;
+   this.reservationPageDay=day;
+   this.drawReservations?.();
+  }
+ }
+ showReservationPage(){
+  const $=id=>document.getElementById(id),page=$('reservations'),e=this.escape;
+  if(!page||this.guestListsPaused)return;
+  if(page.firstElementChild){this.refreshNotificationButton();this.drawReservations();return;}
+  this.reservationPageDay=this.connection.state.day;
+  page.innerHTML=`
+   <div class="res-heading">
+    <h1>Reservations</h1>
+    <button type="button" id="resSmsStatus" data-sms-connect></button>
+    <button type="button" id="guestBookingLink">Guest booking link</button>
+    <button type="button" id="addReservation" class="primary" aria-controls="reservationForm" aria-expanded="false">+ New reservation</button>
+   </div>
+   <form id="reservationForm" class="res-panel" hidden>
+    <h2>New reservation</h2>
+    <p class="res-help">6–120 guests · Book at least 2 hours ahead · Huntsville time</p>
+    <div class="res-fields">
+     <label>Guest name<input id="resName" maxlength="100" required></label>
+     <label>Date<input id="resNewDate" type="date" required></label>
+     <label>Time<input id="resTime" type="time" required></label>
+     <label>Guests<input id="resPeople" type="number" min="6" max="120" value="6" required></label>
+     <label>Phone (optional)<input id="resPhone" type="tel" maxlength="30"></label>
+     <label>Email (optional)<input id="resEmail" type="email" maxlength="254"></label>
+     <label>Table (optional)<select id="resTable"></select></label>
+     <label>Notes (optional)<input id="resNote" maxlength="300"></label>
+    </div>
+    <label class="res-consent"><input id="resSmsConsent" type="checkbox"><span>Guest agreed to reservation reminder texts at this number. Message/data rates may apply. STOP to opt out.</span></label>
+    <div class="res-buttons"><button type="button" id="cancelNewReservation">Cancel</button><button class="primary" id="saveReservation">SAVE RESERVATION</button></div>
+   </form>
+   <div class="res-tools">
+    <div class="res-filters" role="group" aria-label="Show reservations">
+     <input id="resDate" aria-label="Reservation filter date" type="date" value="${e(this.reservationPageDay)}">
+     <button id="onReservationDate">On date</button>
+     <button id="reservationsFromDate">From date</button>
+     <button id="upcomingReservations">All upcoming</button>
+    </div>
+    <div class="res-buttons">
+     <button id="undoReservationDelete">Undo delete</button>
+     <button id="enableReservationAlerts" title="In-app alerts are automatic. Enable browser notifications for system alerts.">Enable notifications</button>
+    </div>
+   </div>
+   <div id="resFeedbackArea"></div>
+   <div class="res-list-header"><h2 id="resViewTitle">Upcoming reservations</h2><span id="resCount"></span></div>
+   <div id="reservationList" aria-labelledby="resViewTitle"></div>`;
+  const form=$('reservationForm'),date=$('resDate'),save=$('saveReservation'),add=$('addReservation');
+  $('resSmsStatus').textContent=$('modeBStatus').textContent;
+  $('resSmsStatus').onclick=()=>this.modeB?.connect();
+  $('guestBookingLink').onclick=()=>this.openGuestBookingLink();
+  $('undoReservationDelete').onclick=()=>this.openReservationUndo();
+  this.refreshNotificationButton=()=>{
+   const enabled=root.Notification?.permission==='granted',button=$('enableReservationAlerts');
+   button.textContent=enabled?'Notifications on':'Enable notifications';
+   button.disabled=enabled;
+  };
+  this.refreshNotificationButton();
+  $('enableReservationAlerts').onclick=()=>this.enableReservationAlerts();
+
+  let filter='upcoming';
+  const filters={upcoming:$('upcomingReservations'),on:$('onReservationDate'),from:$('reservationsFromDate')};
+  const list=$('reservationList');
+  this.drawReservations=()=>{
+   if(!list.isConnected)return;
+   const day=date.value||this.connection.state.day;
+   const rows=Object.entries(this.reservations||{})
+    .filter(([,r])=>r.status!=='deleted'&&(filter==='from'?r.date>=day:filter==='on'?r.date===day:r.date>=this.connection.state.day))
+    .sort(([,a],[,b])=>(a.date+' '+a.time).localeCompare(b.date+' '+b.time));
+   $('resViewTitle').textContent=filter==='upcoming'?'Upcoming reservations':filter==='from'?'Reservations from selected date':'Reservations on selected date';
+   $('resCount').textContent=rows.length+(rows.length===1?' party':' parties');
+   for(const [key,btn] of Object.entries(filters))btn.setAttribute('aria-pressed',String(filter===key));
+   // A live update must not erase a draft or move focus while a host is typing.
+   const old=new Map([...list.querySelectorAll('[data-res-row]')].map(card=>[card.dataset.resRow,card]));
+   const editing=list.querySelector('.editing');
+   if(editing&&!rows.some(([id])=>id===editing.dataset.resRow)){
+    const id=editing.dataset.resRow;
+    rows.unshift([id,this.reservations?.[id]||null]);
+   }
+   for(const [id,record] of rows){
+    const card=old.get(id);
+    if(card?.classList.contains('editing')){
+     if(!this.reservationSaving&&card.dataset.stamp!==this.reservationStamp(record)){
+      card.querySelector('[data-edit-conflict]').hidden=false;
+      card.querySelector('[data-res-save]').disabled=true;
+     }
+     continue;
+    }
+    const signature=JSON.stringify(record);
+    if(card&&card._snapshot===signature)continue;
+    const next=this.reservationCard(id,record);
+    next._snapshot=signature;
+    if(card)card.replaceWith(next);else list.append(next);
+   }
+   const visible=new Set(rows.map(([id])=>id));
+   for(const [id,card] of old)if(!visible.has(id))card.remove();
+   if(!rows.length){list.innerHTML='<p class="res-empty">No reservations for this date range.</p>';return;}
+   list.querySelector('.res-empty')?.remove();
+   if(!editing){
+    const current=new Map([...list.children].map(card=>[card.dataset.resRow,card]));
+    rows.forEach(([id],i)=>{const card=current.get(id);if(card!==list.children[i])list.insertBefore(card,list.children[i]||null);});
+   }
+  };
+  const changeFilter=key=>{
+   if(key!=='upcoming'&&!date.value)date.value=this.connection.state.day;
+   filter=key;this.drawReservations();
+  };
+  for(const [key,btn] of Object.entries(filters))btn.onclick=()=>changeFilter(key);
+  date.onchange=()=>changeFilter('on');
+  this.drawReservations();
+  const closeNew=()=>{
+   form.reset();delete form.dataset.editId;form.hidden=true;
+   add.setAttribute('aria-expanded','false');add.textContent='+ New reservation';
+   save.disabled=false;
+  };
+  add.onclick=()=>{
+   if(form.hidden){
+    $('resNewDate').value=date.value||this.connection.state.day;
+    $('resTable').replaceChildren(new Option('Not assigned',''),...this.connection.config.tables.map(t=>new Option(t.id,t.id)));
+    form.hidden=false;add.setAttribute('aria-expanded','true');add.textContent='New reservation';
+    $('resFeedbackArea').replaceChildren();
+   }
+   $('resName').focus();
+  };
+  $('cancelNewReservation').onclick=()=>{if(!this.reservationSaving){closeNew();$('resFeedbackArea').replaceChildren();add.focus();}};
+  const validateGuests=()=>{const n=Number($('resPeople').value);save.disabled=!Number.isInteger(n)||n<6||n>120;};
+  $('resPeople').oninput=validateGuests;
+  form.onsubmit=async event=>{
+   event.preventDefault();if(this.reservationSaving)return;
+   save.disabled=true;save.textContent='SAVING…';
+   try{
+    const id=form.dataset.editId||'res_'+this.connection.now()+'_'+HostCore.uid();
+    form.dataset.editId=id;
+    const value={date:$('resNewDate').value,name:$('resName').value.trim(),time:$('resTime').value,people:Number($('resPeople').value),phone:$('resPhone').value.trim(),email:$('resEmail').value.trim(),note:$('resNote').value.trim(),table:$('resTable').value,at:this.connection.now()};
+    if(!value.date||!value.name||!value.time||!Number.isInteger(value.people)||value.people<6||value.people>120)throw Error('Complete the reservation fields. Minimum 6 guests.');
+    if($('resSmsConsent').checked){
+     const phone=ReservationFlow.phone(value.phone);
+     if(!phone)throw Error('Enter a valid US phone number for SMS.');
+     value.smsConsent={phone,at:value.at,textVersion:'reservation-sms-v2',source:'host-attested'};
+    }
+    await this.changeReservation(id,null,()=>value);
+    if(!form.isConnected)return;
+    closeNew();
+    if(filter!=='upcoming'){date.value=value.date;this.drawReservations();}
+    this.reservationFeedback('RESERVATION SAVED');
+   }catch(error){if(form.isConnected)this.reservationFeedback(error.message,true);}
+   finally{if(form.isConnected){save.textContent='SAVE RESERVATION';validateGuests();}}
+  };
+ }
+ reservationCard(id,r){
+  const e=this.escape,key=e(id),card=document.createElement('article');
+  card.className='res-record';card.dataset.resRow=id;
+  const active=ReservationFlow.active(r);
+  const status=active?ReservationFlow.replyStatus(r):String(r.status||'').replace(/[_-]/g,' ').toUpperCase();
+  const label=ReservationFlow.appointmentLabel(r);
+  const match=label.match(/^(.*),\s+(\d{1,2}:\d\d\s+[AP]M)$/);
+  const date=match?match[1]:r.date,time=match?match[2]:r.time;
+  const canText=active&&ReservationFlow.phone(r.phone);
+  card.innerHTML=`
+   <div class="res-overview">
+    <div class="res-when"><strong>${e(time)}</strong><span>${e(date)}</span></div>
+    <div><strong class="res-guest">${e(r.name)}</strong><span>${e(r.people)} guests · ${r.table?'Table '+e(r.table):'No table assigned'}</span></div>
+    <div class="res-contact"><b>${e(r.phone||'No phone')}</b>${r.email?'<span>'+e(r.email)+'</span>':''}</div>
+    <div class="res-state"><strong class="reservation-reply-status" data-state="${!active?'closed':status==='Awaiting confirmation'?'pending':'replied'}">${e(status)}</strong>
+     ${r.source==='online'?'<span class="online-reservation-label">ONLINE BOOKING</span>':''}</div>
+   </div>
+   ${r.note?'<p class="res-note"><b>Notes</b> '+e(r.note)+'</p>':''}
+   <div class="res-actions">
+    <div class="res-buttons"><button data-res-text="${key}" ${canText?'':'disabled title="An active reservation with a US phone number is required."'}>Text guest</button><button data-res-conversation="${key}">SMS history</button></div>
+    <div class="res-buttons"><button data-res-details="${key}">Details</button><button data-res-edit="${key}">Edit</button><button class="primary" data-res-done="${key}" ${ReservationQuota.released(r)?'disabled':''}>Done</button><button data-res-delete="${key}">Delete</button></div>
+   </div>`;
+  const button=attr=>card.querySelector('[data-res-'+attr+']');
+  const shown=ReservationFlow.revision(r);
+  button('text').onclick=()=>{
+   if(!card.isConnected||shown!==ReservationFlow.revision(this.reservations?.[id]))return this.toast('Reservation changed. Review the current details.');
+   if(card.classList.contains('editing'))return this.toast('Save the reservation changes before sending.');
    this.openReservationText(id);
   };
- });box.querySelectorAll('[data-res-conversation]').forEach(b=>b.onclick=()=>this.modeB?.conversation(b.dataset.resConversation));box.querySelectorAll('[data-res-details]').forEach(b=>b.onclick=()=>this.openReservationDetails(b.dataset.resDetails));box.querySelectorAll('[data-res-edit]').forEach(b=>b.onclick=()=>{const row=b.closest('tr');row.querySelectorAll('[data-res-field]').forEach(input=>input.disabled=false);const validate=()=>{const n=Number(row.querySelector('[data-res-field=people]').value);row.querySelector('[data-res-save]').disabled=!Number.isInteger(n)||n<6||n>120;};row.querySelectorAll('[data-res-field]').forEach(input=>input.oninput=validate);validate();row.classList.add('editing');row.querySelector('[data-res-field="name"]').focus();});box.querySelectorAll('[data-res-save]').forEach(b=>b.onclick=async()=>{const row=b.closest('tr'),value={...this.reservations[b.dataset.resSave]};for(const input of row.querySelectorAll('[data-res-field]'))value[input.dataset.resField]=input.dataset.resField==='people'?Number(input.value):input.value.trim();if(!value.date||!value.time||!value.name||!Number.isInteger(value.people)||value.people<6||value.people>120)return this.toast('Complete date, time, name and 6–120 guests.');if(value.table&&!this.connection.config.tables.some(t=>t.id===value.table))return this.toast('Choose a valid table.');b.disabled=true;try{await this.changeReservation(b.dataset.resSave,this.reservations[b.dataset.resSave],(current,at)=>({...current,...value,updatedAt:at}));this.reservationFeedback('RESERVATION SAVED');render();}catch(error){b.disabled=false;this.reservationFeedback(error.message,true);}});box.querySelectorAll('[data-res-done]').forEach(b=>b.onclick=()=>this.finishReservation(b.dataset.resDone,'done'));box.querySelectorAll('[data-res-delete]').forEach(b=>b.onclick=()=>this.finishReservation(b.dataset.resDelete,'delete'));};if(!this.reservationWatching){this.reservationWatching=true;this.watch(this.connection.ref.child('reservations'),snap=>{this.reservations=snap.val()||{};this.onReservationsChange?.();this.drawReservations?.();});}this.drawReservations=render;document.getElementById('guestBookingLink').onclick=()=>this.openGuestBookingLink();document.getElementById('undoReservationDelete').onclick=()=>this.openReservationUndo();document.getElementById('reservationsFromDate').onclick=()=>{fromDate=true;showUpcoming=false;render();};document.getElementById('resDate').onchange=()=>{fromDate=false;showUpcoming=false;render();};document.getElementById('enableReservationAlerts').onclick=()=>this.enableReservationAlerts();document.getElementById('upcomingReservations').onclick=()=>{fromDate=false;showUpcoming=true;render();};render();const validateGuests=()=>{const n=Number(document.getElementById('resPeople').value);document.getElementById('saveReservation').disabled=!Number.isInteger(n)||n<6||n>120;};document.getElementById('resPeople').oninput=validateGuests;validateGuests();document.getElementById('reservationForm').onsubmit=async event=>{event.preventDefault();if(this.reservationSaving)return;const save=document.getElementById('saveReservation');save.disabled=true;save.textContent='SAVING…';try{const form=document.getElementById('reservationForm'),id=form.dataset.editId||'res_'+this.connection.now()+'_'+HostCore.uid();form.dataset.editId=id;const value={date:document.getElementById('resDate').value,name:document.getElementById('resName').value.trim(),time:document.getElementById('resTime').value,people:Number(document.getElementById('resPeople').value),phone:document.getElementById('resPhone').value.trim(),email:document.getElementById('resEmail').value.trim(),note:document.getElementById('resNote').value.trim(),table:document.getElementById('resTable').value,at:this.connection.now()};if(!value.date||!value.name||!value.time||!Number.isInteger(value.people)||value.people<6||value.people>120)throw Error('Complete the reservation fields. Minimum 6 guests.');if(document.getElementById('resSmsConsent').checked){const phone=ReservationFlow.phone(value.phone);if(!phone)throw Error('Enter a valid US phone number for SMS.');value.smsConsent={phone,at:value.at,textVersion:'reservation-sms-v2',source:'host-attested'};}await this.changeReservation(id,null,()=>value);form.reset();delete form.dataset.editId;document.getElementById('resPeople').value=6;this.reservationFeedback('RESERVATION SAVED');}catch(e){this.reservationFeedback(e.message,true);}finally{save.textContent='SAVE RESERVATION';if(document.getElementById('resPeople'))validateGuests();}};}
+  button('conversation').onclick=()=>this.modeB?.conversation(id);
+  button('details').onclick=()=>this.openReservationDetails(id);
+  button('edit').onclick=()=>this.editReservation(card,id,r);
+  button('done').onclick=()=>this.finishReservation(id,'done');
+  button('delete').onclick=()=>this.finishReservation(id,'delete');
+  return card;
+ }
+ editReservation(card,id,original){
+  const prior=document.querySelector('#reservationList .editing');
+  if(prior){prior.scrollIntoView({block:'nearest'});return this.toast('Save or cancel the open edit first.');}
+  const e=this.escape,editor=document.createElement('form');
+  card.classList.add('editing');card.dataset.stamp=this.reservationStamp(original);
+  const fields=[['name','Guest name','text',100],['date','Date','date'],['time','Time','time'],['people','Guests','number'],
+   ['phone','Phone','tel',40],['email','Email','email',254],['table','Table','text'],['note','Notes','text',300]];
+  editor.innerHTML=`<div class="res-fields">${fields.map(([k,title,type,max])=>`<label>${title}<input type="${type}" data-res-field="${k}" value="${e(original[k]??'')}" ${max?'maxlength="'+max+'"':''} ${k==='people'?'min="6" max="120"':''} ${['name','date','time','people'].includes(k)?'required':''}></label>`).join('')}</div>
+   <p role="alert" class="reservation-save-error" data-edit-conflict hidden>Updated on another device. Cancel this edit to see the latest reservation.</p>
+   <div class="res-buttons"><button type="button" data-res-cancel>Cancel edit</button><button type="submit" class="primary" data-res-save="${e(id)}">Save changes</button></div>`;
+  card.append(editor);
+  const save=editor.querySelector('[data-res-save]'),cancel=editor.querySelector('[data-res-cancel]');
+  const validate=()=>{
+   const n=Number(editor.querySelector('[data-res-field=people]').value);
+   save.disabled=!editor.querySelector('[data-edit-conflict]').hidden||!Number.isInteger(n)||n<6||n>120;
+  };
+  editor.oninput=validate;validate();
+  const close=()=>{
+   editor.remove();card.classList.remove('editing');delete card.dataset.stamp;
+   this.drawReservations?.();
+  };
+  cancel.onclick=close;
+  editor.onsubmit=async event=>{
+   event.preventDefault();
+   if(save.disabled||this.reservationSaving)return;
+   const value={};
+   for(const input of editor.querySelectorAll('[data-res-field]')){
+    const k=input.dataset.resField;value[k]=k==='people'?Number(input.value):input.value.trim();
+   }
+   if(!value.date||!value.time||!value.name||!Number.isInteger(value.people)||value.people<6||value.people>120)return this.toast('Complete date, time, name and 6–120 guests.');
+   if(value.table&&!this.connection.config.tables.some(t=>t.id===value.table))return this.toast('Choose a valid table.');
+   save.disabled=cancel.disabled=true;
+   try{
+    await this.changeReservation(id,original,(current,at)=>({...current,...value,updatedAt:at}));
+    if(editor.isConnected){close();this.reservationFeedback('RESERVATION SAVED');}
+   }catch(error){
+    if(editor.isConnected){cancel.disabled=false;validate();this.drawReservations?.();this.reservationFeedback(error.message,true);}
+   }
+  };
+  editor.querySelector('[data-res-field=name]').focus();
+ }
+
  close(){this.closed=true;this.unsubs.forEach(fn=>fn());clearInterval(this.presenceTimer);clearInterval(this.reservationAlertTimer);this.modeB?.close();for(const event of ['focus','online'])root.removeEventListener(event,this.reservationResume);document.removeEventListener('visibilitychange',this.reservationResume);this.reservationDialogObserver?.disconnect();clearTimeout(this.recordTimer);if(this.recorder?.state==='recording')this.recorder.stop();if(this.call)void this.endCall();void this.presence?.remove();}
 }
 root.HostCommunications=HostCommunications;
