@@ -15,5 +15,26 @@ async function cleanup({now=Date.now(),fetcher=fetch}={}){
  }
  return {removed,conflicts};
 }
-module.exports={cleanup};
-if(require.main===module)cleanup().then(x=>console.log(JSON.stringify(x))).catch(e=>{console.error(e.message);process.exitCode=1;});
+async function pruneReservationLogDays({now=Date.now(),fetcher=fetch}={}){
+ const first=C.historyStart(now),url=cfg.databaseURL+'/'+cfg.path+'/reservationLogDays.json';
+ // Read day keys only. A null patch removes those buckets without replacing current logs.
+ const response=await fetcher(url+'?shallow=true');
+ if(!response.ok)throw Error('Reservation log date read failed');
+ const expired=Object.keys(await response.json()||{}).filter(day=>{
+  if(day>=first||!/^\d{4}-\d{2}-\d{2}$/.test(day))return false;
+  const at=Date.parse(day+'T00:00:00Z');
+  return Number.isFinite(at)&&new Date(at).toISOString().slice(0,10)===day;
+ });
+ if(!expired.length)return 0;
+ const result=await fetcher(url,{method:'PATCH',headers:{'Content-Type':'application/json'},
+  body:JSON.stringify(Object.fromEntries(expired.map(day=>[day,null])))});
+ if(!result.ok)throw Error('Reservation log expiration failed');
+ return expired.length;
+}
+async function runCleanup({now=Date.now(),fetcher=fetch}={}){
+ const result=await cleanup({now,fetcher});
+ const prunedDays=await pruneReservationLogDays({now,fetcher});
+ return {...result,prunedDays};
+}
+module.exports={cleanup,pruneReservationLogDays,runCleanup};
+if(require.main===module)runCleanup().then(x=>console.log(JSON.stringify(x))).catch(e=>{console.error(e.message);process.exitCode=1;});

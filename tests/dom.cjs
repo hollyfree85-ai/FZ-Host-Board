@@ -1484,7 +1484,7 @@ test('Compact historical timestamps including a duplicate First Text, previous r
  const lines=[...box.querySelectorAll('.sms-history-entry')].map(el=>[...el.childNodes].map(n=>n.textContent).join(' ').replace(/\s+/g,' ').trim());
  assert.deepEqual(lines,['1:00 PM First Text','1:30 PM First Text','2:30 PM Confirmation Text','3:15 PM Last Text'].map(s=>s.replace(/^(\d:\d\d PM) (.*)$/, '29 December 2026, $1 (Huntsville Time) $2 sent')));
  assert.doesNotMatch(box.textContent,/LONG MESSAGE|Hi Manual Test/);
- assert.ok(d.getElementById('modeBReply'));assert.ok(d.getElementById('modeBManualConfirm'));assert.ok(d.getElementById('modeBManualNearby'));
+ assert.ok(d.getElementById('modeBReply'));assert.ok(d.getElementById('modeBBack'));assert.equal(d.querySelector('#modeBManualConfirm,#modeBManualNearby'),null);
 });
 test('Live 90-minute phone reservation triggers a single alert, without disturbing an open new-booking draft',async t=>{
  const {d,set,sends,go,alerts,alertStages,asserts}=await setup(t,{},90);
@@ -1543,3 +1543,104 @@ test('Alerts and row buttons update via timers without any focus event, remote c
 });
 
 }
+
+test('Automatic guest replies set CONFIRMED and NEARBY, preserving conversation and back navigation',async t=>{
+ const r={name:'Guest',date:'2026-10-21',time:'17:45',people:6,phone:'+12565550101',smsConsent:{at:NOW-10000,phone:'+12565550101'}};
+ const shared=fixture();shared.data.app.reservations={party:r};
+ const p=await page(shared);t.after(()=>p.dom.window.close());
+ const w=p.w,d=w.document;
+ d.querySelector('[data-entry-role="Front Host"]').click();
+ await connectMockSms(p);openReservationTab(p);
+ const status=()=>d.querySelector('[data-res-row="party"] .reservation-reply-status').textContent;
+ const ref=shared.firebase.apps[0].database().ref('app/reservations/party');
+ const response={source:'mode-b',revision:w.ReservationFlow.revision(r),confirmedAt:NOW};
+ assert.equal(status(),'Awaiting confirmation');
+ await ref.set({...r,guestReply:response});
+ await waitFor(()=>status()==='CONFIRMED','confirmed guest status');
+ await ref.set({...r,guestReply:{...response,nearbyAt:NOW+1}});
+ await waitFor(()=>status()==='NEARBY','nearby guest status');
+ const fetch=w.fetch;
+ w.fetch=async(url,init)=>String(url).endsWith('/host/history')?{ok:true,json:async()=>({jobs:[],messages:[{record_ids:['party'],received_at:NOW,body:'NEARBY'}]})}:fetch(url,init);
+ d.querySelector('[data-res-conversation="party"]').click();
+ await waitFor(()=>d.querySelector('#modeBHistory details'),'inbound conversation');
+ const details=d.querySelector('#modeBHistory details');details.querySelector('summary').click();
+ assert.match(details.textContent,/NEARBY/);
+ assert.equal(d.querySelector('#modeBManualConfirm,#modeBManualNearby'),null);
+ d.getElementById('modeBBack').click();assert(!d.getElementById('modal').open);
+ assert.equal(status(),'NEARBY');assert.deepEqual(p.errors,[]);
+});
+
+test('Owner Reservation Log counts sent jobs by reservation, filters PDF and expires at 4 AM',async t=>{
+ const shared=fixture(),today=C.dayAt(NOW),first=C.historyStart(NOW);
+ const guest={name:'Log Guest <tag>',people:6,date:today,time:'13:00',phone:'(256) 555-0101',email:'guest@example.invalid',table:'B2',secondary:['B3'],note:'High chair',at:NOW-86400000,status:'completed',completedAt:NOW-50000,source:'online'};
+ shared.data.app.reservations={same:guest,other:{...guest,name:'Same Phone',source:'',status:'cancelled',cancelledAt:NOW-5000},first:{...guest,name:'Earliest',date:first},old:{...guest,name:'Expired',date:C.historyStart(NOW-86400000)},later:{...guest,name:'Upcoming',date:C.dayAt(NOW+86400000),status:'scheduled'}};
+ const p=await page(shared);t.after(()=>p.dom.window.close());
+ const w=p.w,d=w.document,$=id=>d.getElementById(id);
+ await enterLogRole(p,'Owner');openReservationTab(p);await connectMockSms(p);
+ const send=(id,kind,record_id='same')=>({id,kind,at:NOW-60000*(90-id),record_id});
+ const jobs=[send(1,'reminderFirst'),send(1,'reminderFirst'),send(2,'reminderFirst'),send(3,'reminder45'),send(4,'reminder10'),send(5,'reply','other'),send(6,'wait'),{...send(7,'reply'),status:'failed'}];
+ const oldFetch=w.fetch;
+ w.fetch=async(url,init)=>String(url).endsWith('/host/reservation-log')?{ok:true,json:async()=>({jobs})}:oldFetch(url,init);
+ const log=$('reservationLogButton');assert.equal(log.hidden,false);log.click();
+ await waitFor(()=>$('rlSummary')?.textContent.includes('5 SMS sent'),'5 sent texts from two reservations');
+ const all=()=>$('rlRows').textContent;
+ assert.match($('rlSummary').textContent,/3 reservations/);assert.equal($('rlDate').options.length,15);
+ for(const s of ['Log Guest <tag>','guest@example.invalid','6 guests','B2 + B3','High chair','4 SMS sent','Confirmation Text','Last Text','Host reply','Cancelled','Completed','Earliest','0 SMS sent'])assert(all().includes(s),s);
+ assert.equal($('rlRows').querySelector('tag'),null);assert.doesNotMatch(all(),/Expired|Upcoming/);
+ $('rlDate').value=today;$('rlDate').dispatchEvent(new w.Event('change'));
+ assert.match($('rlSummary').textContent,/2 reservations/);
+ $('rlSearch').value='log guest';$('rlSearch').dispatchEvent(new w.Event('input'));
+ assert.match($('rlSummary').textContent,/1 reservation · 4 SMS sent/);assert(!all().includes('Same Phone'));
+ let exported;w.HistoryPdf.download=report=>{exported=report;};$('rlPdf').click();
+ assert.equal(exported.kind,'reservations');assert.equal(exported.rows.length,1);
+ const r=exported.rows[0];assert.equal(r.sms,4);assert.equal(r.timeline.match(/First Text/g).length,2);
+ assert.match(r.appointment,/21 Oct 2026\n1:00 PM/);assert.match(r.contact,/555-0101/);
+ $('rlSearch').value='256555';$('rlSearch').dispatchEvent(new w.Event('input'));assert.match($('rlSummary').textContent,/2 reservations/);
+ $('rlSearch').value='';$('rlDate').value='';$('rlDate').dispatchEvent(new w.Event('change'));
+ const next=C.reservationTime(C.dayAt(NOW+86400000),'04:00');
+ w.FZHostApp.connection.now=()=>next-1;$('rlSearch').dispatchEvent(new w.Event('input'));assert(all().includes('Earliest'));
+ w.FZHostApp.connection.now=()=>next;$('rlSearch').dispatchEvent(new w.Event('input'));
+ await waitFor(()=>!all().includes('Earliest')&&all().includes('Upcoming'),'4 AM rollover');
+ $('logout').click();assert.equal($('reservationLog'),null);log.click();assert.equal($('reservationLog'),null);
+ assert.deepEqual(p.errors,[]);
+});
+
+test('Reservation Log is Owner only and shows missing SMS separately from zero',async t=>{
+ const shared=fixture();shared.data.app.reservations={r:{name:'No connection',people:8,date:C.dayAt(NOW),time:'13:00',status:'seated'}};
+ const p=await page(shared);t.after(()=>p.dom.window.close());const w=p.w,d=w.document,$=id=>d.getElementById(id);
+ d.querySelector('[data-entry-role="Front Host"]').click();openReservationTab(p);
+ assert($('reservationLogButton').hidden);$('reservationLogButton').click();assert(!$('reservationLog'));
+ await enterLogRole(p,'Owner');openReservationTab(p);$('reservationLogButton').click();
+ await waitFor(()=>$('rlRows')?.textContent.includes('SMS unavailable'),'missing SMS');assert(!d.getElementById('rlRows').textContent.includes('0 SMS'));
+ assert(!$('rlWarning').hidden);assert.deepEqual(p.errors,[]);
+});
+
+test('Reservation Log deleted summary omits contact, expires after 14 days, and Undo removes summary',async t=>{
+ const shared=fixture(),day=C.dayAt(NOW);
+ const guest={name:'Review deletion',date:day,time:'20:00',people:7,phone:'2565550101',email:'private@example.invalid',note:'PRIVATE',smsConsent:{at:NOW,phone:'2565550101'},at:NOW-3000};
+ shared.data.app.reservations={r:guest};
+ const p=await page(shared);t.after(()=>p.dom.window.close());const w=p.w,d=w.document;
+ d.querySelector('[data-entry-role="Front Host"]').click();openReservationTab(p);
+ d.querySelector('[data-res-delete="r"]').click();await waitFor(()=>shared.data.app.reservations.r.status==='deleted','deleted reservation');
+ const archive=shared.data.app.reservationLogDays;assert.equal(archive[day].r.name,guest.name);
+ assert.doesNotMatch(JSON.stringify(archive),/256555|private@|PRIVATE|smsConsent/);
+ const rows=now=>w.ReservationLog.records({},archive,new Map(),now);
+ assert.equal(rows(NOW+13*86400000).length,1);assert.equal(rows(NOW+14*86400000).length,0);
+ assert.equal(rows(NOW+4*86400000)[0].row.contact,'Contact removed');
+ d.getElementById('undoReservationDelete').click();d.querySelector('[data-res-restore="r"]').click();
+ await waitFor(()=>shared.data.app.reservations.r.status==='scheduled','restored reservation');
+ assert(!shared.data.app.reservationLogDays?.[day]?.r);assert.equal(shared.data.app.reservations.r.phone,guest.phone);assert.deepEqual(p.errors,[]);
+});
+
+test('Host reservation form shows New Year hours for new and edited bookings and restores normal bounds',async t=>{
+ const shared=fixture();shared.data.app.reservations={r:{name:'Hours',date:'2027-01-01',time:'19:45',people:8}};
+ const p=await page(shared);t.after(()=>p.dom.window.close());const w=p.w,d=w.document,$=id=>d.getElementById(id);
+ d.querySelector('[data-entry-role="Front Host"]').click();openReservationTab(p);$('addReservation').click();
+ for(const [day,max,close] of [['2026-12-31','18:45','8 PM'],['2027-01-01','19:45','9 PM'],['2027-01-02','','']]){
+  $('resNewDate').value=day;$('resNewDate').dispatchEvent(new w.Event('change'));
+  assert.equal($('resTime').min,max?'11:00':'');assert.equal($('resTime').max,max);assert.equal($('resNewHours').hidden,!max);
+  assert($('resNewHours').textContent.includes(close));
+ }
+ $('cancelNewReservation').click();d.querySelector('[data-res-edit="r"]').click();
+ assert.equal(d.querySelector('[data-res-field="time"]').max,'19:45');assert.match(d.querySelector('[data-edit-hours]').textContent,/7:45 PM/);assert.deepEqual(p.errors,[]);
+});

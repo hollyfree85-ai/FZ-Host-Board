@@ -2,7 +2,7 @@
 class HostCommunications{
  constructor(o){Object.assign(this,o);this.device=localStorage.getItem('fz_host_next_device')||HostCore.uid();localStorage.setItem('fz_host_next_device',this.device);this.peers={};this.messages={};this.unsubs=[];this.recorder=null;this.call=null;this.incoming=null;this.lastShout='';}
  watch(ref,fn,event='value'){const listener=snap=>{if(!this.closed&&root.document)fn(snap);};ref.on(event,listener,e=>{if(!this.closed&&root.document)this.toast(e.message);});this.unsubs.push(()=>ref.off(event,listener));}
- start(){this.closed=false;const base=this.connection.ref;this.watch(base.child('reservations'),snap=>{this.reservations=snap.val()||{};this.onReservationsChange?.();this.drawReservations?.();this.reservationAlertCheck();});this.modeB=root.ModeBClient&&!this.guestListsPaused?new root.ModeBClient(this):null;this.reservationWatching=true;this.reservationAlertTimer=setInterval(()=>this.reservationAlertCheck(),30000);this.reservationResume=()=>this.reservationAlertCheck();for(const event of ['focus','online'])root.addEventListener(event,this.reservationResume);document.addEventListener('visibilitychange',this.reservationResume);this.reservationDialogObserver=new MutationObserver(()=>this.positionReservationAlerts());this.reservationDialogObserver.observe(document.body,{subtree:true,attributes:true,attributeFilter:['open']});
+ start(){this.closed=false;const base=this.connection.ref;this.watch(base.child('reservations'),snap=>{this.reservations=snap.val()||{};this.onReservationsChange?.();this.drawReservations?.();this.reservationLog?.render();this.reservationAlertCheck();});this.modeB=root.ModeBClient&&!this.guestListsPaused?new root.ModeBClient(this):null;this.reservationWatching=true;this.reservationAlertTimer=setInterval(()=>this.reservationAlertCheck(),30000);this.reservationResume=()=>this.reservationAlertCheck();for(const event of ['focus','online'])root.addEventListener(event,this.reservationResume);document.addEventListener('visibilitychange',this.reservationResume);this.reservationDialogObserver=new MutationObserver(()=>this.positionReservationAlerts());this.reservationDialogObserver.observe(document.body,{subtree:true,attributes:true,attributeFilter:['open']});
   if(this.teamToolsHidden)return;
   this.presence=base.child('presence/'+this.device);this.presence.onDisconnect().remove();this.publishPresence();this.presenceTimer=setInterval(()=>this.publishPresence(),20000);this.watch(base.child('presence'),s=>this.peers=s.val()||{});this.watch(base.child('messages').orderByKey().limitToLast(80),s=>{this.messages=s.val()||{};this.drawMessages();});this.watch(base.child('inbox/'+this.device),s=>{const v=s.val();if(!v||v.expiresAt<this.connection.now())return;const id=s.key;if(this.call||this.incoming){void base.child('calls/'+id).update({state:'busy'});return;}this.incoming={...v,id};this.incomingDialog();},'child_added');this.watch(base.child('shout'),s=>{const v=s.val();if(!v||v.id===this.lastShout||v.expiresAt<this.connection.now())return;this.lastShout=v.id;const layer=document.createElement('div');layer.className='shout';const text=document.createElement('span');text.textContent=v.text;const button=document.createElement('button');button.textContent='GOT IT';button.onclick=()=>layer.remove();layer.append(text,button);document.body.appendChild(layer);setTimeout(()=>layer.remove(),Math.max(0,v.expiresAt-this.connection.now()));});}
  publishPresence(){if(!this.presence||!this.connection.connected)return;void this.presence.set({role:this.getRole(),online:true,seenAt:this.connection.now(),device:this.device}).catch(()=>{});}
@@ -116,8 +116,10 @@ class HostCommunications{
       const availability=ReservationQuota.assess({records:board.reservations||{},date:next.date,time:next.time,people:next.people,excludeId:id,now:this.connection.now(),newHostReservation});
       if(!availability.available)throw Error(availability.message);
      }
-     if(current&&next){const edited=['date','time','name','people','phone'].some(k=>current[k]!==next[k]);if(edited||current.status==='deleted'&&next.status!=='deleted'){next.smsRevisionAt=at;delete next.guestReply;}else if(current.guestReply&&!options.modeBManualReply)next.guestReply=current.guestReply;}
-     return {...board,live,reservations:{...board.reservations,[id]:next}};
+     if(current&&next){const edited=['date','time','name','people','phone'].some(k=>current[k]!==next[k]);if(edited||current.status==='deleted'&&next.status!=='deleted'){next.smsRevisionAt=at;delete next.guestReply;}else if(current.guestReply)next.guestReply=current.guestReply;}
+     const result={...board,live,reservations:{...board.reservations,[id]:next}};
+     if(next?.status==='deleted'||current?.status==='deleted')root.ReservationLog?.recordDeletion(result,id,current,next,at);
+     return result;
     }catch(error){failure=error;return;}
    });
    if(!result.committed)throw failure||Error('Reservation was not saved.');
@@ -139,6 +141,7 @@ class HostCommunications{
   if(!this.guestListsPaused)this.navigate('reservations');
  }
  clearReservationPage(){
+  this.reservationLog?.close();
   this.drawReservations=null;this.drawReservationUndo=null;this.refreshNotificationButton=null;
   this.reservationPageDay=null;
   document.getElementById('reservations')?.replaceChildren();
@@ -148,6 +151,7 @@ class HostCommunications{
   return this.reservationSaving||!!page?.querySelector('.res-record.editing, #reservationForm:not([hidden])');
  }
  syncReservationDay(){
+  this.reservationLog?.checkDay();
   const day=this.connection.state?.day;
   if(this.reservationPageDay&&day&&this.reservationPageDay!==day){
    const date=document.getElementById('resDate');
@@ -171,6 +175,7 @@ class HostCommunications{
    <form id="reservationForm" class="res-panel" hidden>
     <h2>New reservation</h2>
     <p class="res-help">6–120 guests · Book at least 90 minutes ahead · Huntsville time</p>
+    <p class="res-help" id="resNewHours" role="status" hidden></p>
     <div class="res-fields">
      <label>Guest name<input id="resName" maxlength="100" required></label>
      <label>Date<input id="resNewDate" type="date" required></label>
@@ -192,6 +197,7 @@ class HostCommunications{
      <button id="upcomingReservations">All upcoming</button>
     </div>
     <div class="res-buttons">
+     <button id="reservationLogButton" data-owner-only hidden>Reservation Log</button>
      <button id="undoReservationDelete">Undo delete</button>
      <button id="enableReservationAlerts" title="In-app alerts are automatic. Enable browser notifications for system alerts.">Enable notifications</button>
     </div>
@@ -203,6 +209,8 @@ class HostCommunications{
   $('resSmsStatus').textContent=$('modeBStatus').textContent;
   $('resSmsStatus').onclick=()=>this.modeB?.connect();
   $('guestBookingLink').onclick=()=>this.openGuestBookingLink();
+  $('reservationLogButton').hidden=!this.isOwner?.()||!root.ReservationLog;
+  $('reservationLogButton').onclick=()=>root.ReservationLog?.open(this);
   $('undoReservationDelete').onclick=()=>this.openReservationUndo();
   this.refreshNotificationButton=()=>{
    const enabled=root.Notification?.permission==='granted',button=$('enableReservationAlerts');
@@ -262,6 +270,7 @@ class HostCommunications{
   for(const [key,btn] of Object.entries(filters))btn.onclick=()=>changeFilter(key);
   date.onchange=()=>changeFilter('on');
   this.drawReservations();
+  this.bindSpecialHours($('resNewDate'),$('resTime'),$('resNewHours'));
   const closeNew=()=>{
    form.reset();delete form.dataset.editId;form.hidden=true;
    add.setAttribute('aria-expanded','false');add.textContent='+ New reservation';
@@ -270,6 +279,7 @@ class HostCommunications{
   add.onclick=()=>{
    if(form.hidden){
     $('resNewDate').value=date.value||this.connection.state.day;
+    $('resNewDate').onchange();
     $('resTable').replaceChildren(new Option('Not assigned',''),...this.connection.config.tables.map(t=>new Option(t.id,t.id)));
     form.hidden=false;add.setAttribute('aria-expanded','true');add.textContent='New reservation';
     $('resFeedbackArea').replaceChildren();
@@ -345,6 +355,17 @@ class HostCommunications{
   button('delete').onclick=()=>this.finishReservation(id,'delete');
   return card;
  }
+ bindSpecialHours(date,time,hint,original){
+  date.oninput=date.onchange=()=>{
+   const special=ReservationQuota.specialHours(date.value);
+   hint.textContent=special?.message||'';hint.hidden=!special;
+   // An existing appointment can still be edited without changing its time.
+   if(special&&!(original?.date===date.value&&(original.time<special.first||original.time>special.last))){
+    time.min=special.first;time.max=special.last;
+   }else{time.removeAttribute('min');time.removeAttribute('max');}
+  };
+  date.onchange();
+ }
  editReservation(card,id,original){
   const prior=document.querySelector('#reservationList .editing');
   if(prior){prior.scrollIntoView({block:'nearest'});return this.toast('Save or cancel the open edit first.');}
@@ -353,9 +374,11 @@ class HostCommunications{
   const fields=[['name','Guest name','text',100],['date','Date','date'],['time','Time','time'],['people','Guests','number'],
    ['phone','Phone','tel',40],['email','Email','email',254],['table','Table','text'],['note','Notes','text',300]];
   editor.innerHTML=`<div class="res-fields">${fields.map(([k,title,type,max])=>`<label>${title}<input type="${type}" data-res-field="${k}" value="${e(original[k]??'')}" ${max?'maxlength="'+max+'"':''} ${k==='people'?'min="6" max="120"':''} ${['name','date','time','people'].includes(k)?'required':''}></label>`).join('')}</div>
+   <p class="res-help" data-edit-hours role="status" hidden></p>
    <p role="alert" class="reservation-save-error" data-edit-conflict hidden>Updated on another device. Cancel this edit to see the latest reservation.</p>
    <div class="res-buttons"><button type="button" data-res-cancel>Cancel edit</button><button type="submit" class="primary" data-res-save="${e(id)}">Save changes</button></div>`;
   card.append(editor);
+  this.bindSpecialHours(editor.querySelector('[data-res-field=date]'),editor.querySelector('[data-res-field=time]'),editor.querySelector('[data-edit-hours]'),original);
   const save=editor.querySelector('[data-res-save]'),cancel=editor.querySelector('[data-res-cancel]');
   const validate=()=>{
    const n=Number(editor.querySelector('[data-res-field=people]').value);

@@ -4,7 +4,9 @@ const el=id=>document.getElementById(id),form=el('booking-form');
 const dateFormat=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Chicago',year:'numeric',month:'2-digit',day:'2-digit'});
 const holidays={
  '2026-12-24':{label:'Dec 24',open:'11:00',last:'19:00',close:'20:00'},
- '2026-12-25':{label:'Dec 25',open:'12:00',last:'21:00',close:'22:00'}
+ '2026-12-25':{label:'Dec 25',open:'12:00',last:'21:00',close:'22:00'},
+ '2026-12-31':{label:'Dec 31, 2026',open:'11:00',last:'18:45',close:'20:00',cutoff:'Last reservation'},
+ '2027-01-01':{label:'Jan 1, 2027',open:'11:00',last:'19:45',close:'21:00',cutoff:'Last reservation'}
 };
 function clock(value){
  const [hour,minute]=value.split(':');
@@ -20,7 +22,7 @@ function refreshDates(){
  for(const [date,special] of Object.entries(holidays)){
   if(date<today)continue;
   if(notice.childNodes.length)notice.append(document.createElement('br'));
-  notice.append(special.label+' · '+clock(special.open)+' – '+clock(special.close)+'. Last seating at '+clock(special.last)+'.');
+  notice.append(special.label+' · '+clock(special.open)+' – '+clock(special.close)+'. '+(special.cutoff||'Last seating')+' at '+clock(special.last)+'.');
  }
  notice.hidden=!notice.childNodes.length;
 }

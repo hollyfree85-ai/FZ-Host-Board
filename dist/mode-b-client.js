@@ -1,6 +1,6 @@
 (function(root){'use strict';
 const URL='https://juicy-huntsville-reservations.hollyfree85.chatgpt.site/api/mode-b/';
-const labels={confirmed:'GUEST CONFIRMED',nearby:'PARTY ARRIVING SOON',arrived:'PARTY REPORTED ARRIVAL',late:'GUEST RUNNING LATE',cancel_request:'CANCELLATION REQUEST',optout:'SMS OPT-OUT',ambiguous:'GUEST MESSAGE · CHECK RESERVATION',message:'NEW CUSTOMER MESSAGE'};
+const labels={confirmed:'GUEST CONFIRMED',nearby:'GUEST NEARBY',arrived:'PARTY REPORTED ARRIVAL',late:'GUEST RUNNING LATE',cancel_request:'CANCELLATION REQUEST',optout:'SMS OPT-OUT',ambiguous:'GUEST MESSAGE · CHECK RESERVATION',message:'NEW CUSTOMER MESSAGE'};
 const eligible=(r,now)=>r&&r.date===HostCore.queueDay(now)&&ReservationFlow.phone(r.phone)&&ReservationFlow.active(r)&&!/^done$/i.test(r.status||'');
 const consent=r=>{const c=r.smsConsent||r.online?.contactConsent;return !!c?.at&&ReservationFlow.phone(c.phone)===ReservationFlow.phone(r.phone);};
 const waitRevision=r=>JSON.stringify([r.id,r.queueDay,r.queueNumber,r.name,r.people,ReservationFlow.phone(r.phone)]);
@@ -49,6 +49,7 @@ class ModeBClient{
   const grant=document.getElementById('modeBGrant');if(grant)grant.value='';
   const label=document.getElementById('modeBDevice');if(label)label.textContent='';
   const activate=document.getElementById('modeBActivate');if(activate)activate.hidden=false;
+  this.owner.reservationLog?.close();
   const detail=document.querySelector('#modeBHistory,#modeBReplyBody');
   if(detail||(!this.owner.isEntered?.()&&input)){
    const dialog=(detail||input).closest('dialog');
@@ -286,6 +287,7 @@ class ModeBClient{
   if(!root.document||this.closed)return;
   if(!validState(result))throw Error('SMS connection unavailable.');
   this.verified=true;this.online=result.online;this.jobs=result.jobs;this.messages=result.messages;
+  this.owner.reservationLog?.syncSent(this.jobs);
   for(const job of this.jobs){
    if(this.watchedJobs.has(job.id)&&!['queued','claimed'].includes(job.status)){
     this.watchedJobs.delete(job.id);this.owner.toast(smsLabel(job.status)||smsLabel('uncertain'));
@@ -438,14 +440,19 @@ class ModeBClient{
    finally{if(initialBody)this.paint();}
   };
  }
- async conversation(id){const generation=this.generation,r=this.owner.reservations?.[id];if(!r)return;this.owner.openDialog('Guest SMS History','<div id="modeBHistory"></div><button id="modeBReply" class="primary full">REPLY</button><button id="modeBManualConfirm" class="full">MARK CONFIRMED FROM SMS</button><button id="modeBManualNearby" class="full">MARK NEARBY FROM SMS</button><button id="modeBBack" class="full">BACK TO RESERVATIONS</button>');const box=document.getElementById('modeBHistory');
- const draw=(messages,jobs)=>{
+ async conversation(id){const generation=this.generation,r=this.owner.reservations?.[id];if(!r)return;this.owner.openDialog('Guest SMS History','<div id="modeBHistory"></div><button id="modeBReply" class="primary full">REPLY</button><button id="modeBBack" class="full">BACK TO RESERVATIONS</button>');const box=document.getElementById('modeBHistory');
+ const draw=(messages,jobs,loaded=false,sentCount)=>{
   if(!box.isConnected||!this.active(generation))return;
   if(ReservationFlow.phone(this.owner.reservations?.[id]?.phone)!==ReservationFlow.phone(r.phone)){
    box.textContent='Guest changed. Open the reservation again.';return;
   }
   box.replaceChildren();
   const chat=[];
+  if(loaded){
+   const count=Number.isSafeInteger(sentCount)?sentCount:jobs.filter(j=>j.record_id===id&&successful(j)&&j.kind!=='wait').length;
+   const total=node('strong',count+' SMS sent · Last 14 days');
+   total.className='sms-history-total';box.append(total);
+  }
   const when=j=>j.sent_at||j.updated_at||j.created_at||j.startedAt;
   for(const j of jobs.filter(j=>j.record_id===id).sort((a,b)=>when(a)-when(b))){
    const kind=jobKind(j);
@@ -475,12 +482,11 @@ class ModeBClient{
   }
  };
  draw(this.messages.filter(m=>ReservationFlow.phone(m.phone)===ReservationFlow.phone(r.phone)),this.jobs.filter(j=>j.revision===ReservationFlow.revision(r)));
- if(this.key)void this.api('host/history',{id}).then(result=>draw(result.messages||[],result.jobs||[])).catch(()=>{
+ if(this.key)void this.api('host/history',{id}).then(result=>draw(result.messages||[],result.jobs||[],true,result.sentCount)).catch(()=>{
   if(box.isConnected&&this.active(generation))box.append(node('p','Could not refresh SMS history. Check Motorola.'));
  });
  document.getElementById('modeBReply').onclick=()=>this.reply(id);
- const mark=async(field)=>{if(!confirm('Have you checked the actual SMS reply from this guest?'))return;try{await this.owner.changeReservation(id,r,(current,at)=>{if(!ReservationFlow.active(current)||current.date!==HostCore.queueDay(at))throw Error('This guest is no longer eligible.');const revision=ReservationFlow.revision(current),prior=current.guestReply?.revision===revision?current.guestReply:{};return {...current,guestReply:{...prior,revision,source:'manual',[field]:at,...(field==='nearbyAt'?{confirmedAt:at}:{})},updatedAt:at};},{modeBManualReply:true});this.owner.openReservations();}catch(e){this.owner.toast(e.message);}};
- document.getElementById('modeBManualConfirm').onclick=()=>mark('confirmedAt');document.getElementById('modeBManualNearby').onclick=()=>mark('nearbyAt');document.getElementById('modeBBack').onclick=()=>this.owner.openReservations();}
+ document.getElementById('modeBBack').onclick=()=>this.owner.openReservations();}
 
  paint(){
  const o=this.owner;clearTimeout(this.stageTimer);

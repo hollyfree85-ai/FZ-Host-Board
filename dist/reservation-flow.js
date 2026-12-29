@@ -3,7 +3,7 @@
 const active=r=>!!r&&!/cancel|complete|seated|no.?show|deleted/i.test(r.status||'');
 const phone=value=>{const d=String(value||'').replace(/\D/g,'').replace(/^1(?=\d{10}$)/,'');return /^[2-9]\d{9}$/.test(d)?'+1'+d:'';};
 const revision=r=>JSON.stringify([r?.date,r?.time,r?.name,r?.people,phone(r?.phone),(r?.smsConsent||r?.online?.contactConsent)?.at,r?.smsRevisionAt||0]);
-function replyStatus(r){if(!active(r)||r.guestReply?.revision!==revision(r))return 'Awaiting confirmation';return r.guestReply.arrivedAt?'ARRIVED · PARTY READY':r.guestReply.nearbyAt?'ARRIVING SOON':r.guestReply.lateAt?'RUNNING LATE':r.guestReply.confirmedAt?'CONFIRMED':'Awaiting confirmation';}
+function replyStatus(r){if(!active(r)||r.guestReply?.revision!==revision(r))return 'Awaiting confirmation';return r.guestReply.arrivedAt?'ARRIVED · PARTY READY':r.guestReply.nearbyAt?'NEARBY':r.guestReply.lateAt?'RUNNING LATE':r.guestReply.confirmedAt?'CONFIRMED':'Awaiting confirmation';}
 function appointmentLabel(r){const at=C.reservationTime(r?.date,r?.time);return Number.isFinite(at)?new Date(at).toLocaleString('en-US',{timeZone:'America/Chicago',month:'short',day:'numeric',year:'numeric',hour:'numeric',minute:'2-digit'}):'';}
 function reminderText(r){return `Hi ${String(r.name||'Guest').trim()}, this is The Juicy Seafood & Bar Huntsville. A reminder of your reservation for ${r.people} guests on ${appointmentLabel(r)} (Huntsville time). We look forward to seeing you!`;}
 function smsLink(value,message,apple=false){const number=phone(value);return number?'sms:'+number+(apple?'&':'?')+'body='+encodeURIComponent(message):'';}

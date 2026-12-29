@@ -48,7 +48,7 @@ test('existing bookings never cap today or future reservation intake',()=>{
 test('reservation intake retains valid seating hours and party-size validation',()=>{
  for(const patch of [{people:5},{people:6.5},{people:121},{time:'10:59'},{time:'20:31'},{date:'bad'},{time:'25:00'}])assert.equal(Q.assess({...fixture(),...patch}).reason,'invalid');
 });
-test('Huntsville holiday seating times include first and last minute only on the two 2026 dates',()=>{
+test('Huntsville Christmas seating times include first and last minute only on the two 2026 dates',()=>{
  for(const [day,early,first,last,late] of [['2026-12-24','10:59','11:00','19:00','19:01'],['2026-12-25','11:59','12:00','21:00','21:01']]){
   const check=(time,people=6)=>Q.assess({date:day,time,people,now});
   for(const time of [early,late]){assert.equal(check(time).available,false);assert.match(check(time).message,/Last seating/);}
@@ -66,6 +66,7 @@ test('Every day requires 120 full minutes in Huntsville including a winter Frida
 });
 test('manual saves recheck the clock on transaction retry and preserve old assignments and Undo',async()=>{
  const vm=require('node:vm'),ctx={ReservationQuota:Q,HostCore:C};
+ vm.runInNewContext(require('node:fs').readFileSync(require.resolve('../dist/reservation-log.js'),'utf8'),ctx);
  vm.runInNewContext(require('node:fs').readFileSync(require.resolve('../dist/communications.js'),'utf8'),ctx);
  const reservation={date:'2026-12-24',time:'19:00',people:6},old={...reservation,time:'20:00',status:'deleted'};
  const board={live:{},config:{},reservations:{old}},cutoff=Date.parse('2026-12-24T23:30Z');
@@ -127,5 +128,24 @@ test('Only new Host reservations allow 90 minutes, while web bookings and time c
  assert.equal(board.reservations.res_example.time,'19:00');
  for(const [lead,allowed] of [[90,false],[119,false],[120,true]]){
   assert.equal(Q.assess({...request,now:C.reservationTime(request.date,request.time)-lead*60000}).available,allowed);
+ }
+});
+test('New Year reservations observe local start, inclusive cutoffs and existing notice periods',()=>{
+ for(const [date,last,end] of [['2026-12-31','18:45','18:46'],['2027-01-01','19:45','19:46']]){
+  const rule=Q.specialHours(date);
+  assert.equal(rule.first,'11:00');assert.equal(rule.last,last);assert.equal(rule.end,end);
+  assert.match(rule.message,/Last reservation/);
+  assert.equal(Q.windowFor(date,'10:59'),null);assert(Q.windowFor(date,'11:00'));
+  assert.equal(Q.windowFor(date,last).end,end);assert.equal(Q.windowFor(date,end),null);
+  for(const newHostReservation of [false,true]){
+   const cutoff=C.reservationTime(date,last)-(newHostReservation?90:120)*60000;
+   const check=(time,now)=>Q.assess({date,time,people:6,now,newHostReservation});
+   assert.equal(check(last,cutoff).available,true);
+   assert.equal(check(last,cutoff+1).reason,'lead-time');
+   assert.equal(check(end,cutoff).reason,'invalid');
+  }
+ }
+ for(const day of ['2027-01-02','2027-12-31','2028-01-01']){
+  assert.equal(Q.specialHours(day),undefined);assert(Q.windowFor(day,'21:30'));
  }
 });
