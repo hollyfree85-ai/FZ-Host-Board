@@ -7,6 +7,7 @@ import android.security.keystore.KeyProperties;
 import android.util.Base64;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyStore;
+import java.security.SecureRandom;
 import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
@@ -30,23 +31,45 @@ final class GatewayCredentials {
         return generator.generateKey();
     }
     static boolean save(Context context, String value) {
+        return save(context, value, false);
+    }
+    private static boolean save(Context context, String value, boolean pending) {
         try {
             Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
             c.init(Cipher.ENCRYPT_MODE, key());
-            return prefs(context).edit()
-                    .putString("iv", Base64.encodeToString(c.getIV(), Base64.NO_WRAP))
-                    .putString("ciphertext", Base64.encodeToString(c.doFinal(value.getBytes(StandardCharsets.UTF_8)), Base64.NO_WRAP))
-                    .putBoolean("enabled", true).commit();
+            String prefix = pending ? "pending_" : "";
+            SharedPreferences.Editor edit = prefs(context).edit()
+                    .putString(prefix+"iv", Base64.encodeToString(c.getIV(), Base64.NO_WRAP))
+                    .putString(prefix+"ciphertext", Base64.encodeToString(c.doFinal(value.getBytes(StandardCharsets.UTF_8)), Base64.NO_WRAP));
+            if (!pending) edit.putBoolean("enabled", true).remove("pending_iv").remove("pending_ciphertext");
+            return edit.commit();
         } catch(Exception error) { return false; }
     }
     static String load(Context context) {
+        return load(context, false);
+    }
+    private static String load(Context context, boolean pending) {
         try {
             SharedPreferences p = prefs(context);
-            if (!p.getBoolean("enabled", false)) return "";
+            String prefix = pending ? "pending_" : "";
+            if ((!pending && !p.getBoolean("enabled", false)) || !p.contains(prefix+"iv")) return "";
             Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
-            c.init(Cipher.DECRYPT_MODE, key(), new GCMParameterSpec(128, Base64.decode(p.getString("iv", ""), Base64.NO_WRAP)));
-            return new String(c.doFinal(Base64.decode(p.getString("ciphertext", ""), Base64.NO_WRAP)), StandardCharsets.UTF_8);
+            c.init(Cipher.DECRYPT_MODE, key(), new GCMParameterSpec(128, Base64.decode(p.getString(prefix+"iv", ""), Base64.NO_WRAP)));
+            return new String(c.doFinal(Base64.decode(p.getString(prefix+"ciphertext", ""), Base64.NO_WRAP)), StandardCharsets.UTF_8);
         } catch(Exception error) { return ""; }
+    }
+    // Retain the same encrypted candidate for a retry if the server accepted
+    // pairing but the network dropped its response. Never activate it early.
+    static String candidate(Context context, String code) {
+        if (!code.matches("[0-9]{8}")) return "";
+        String pending = load(context, true);
+        if (pending.startsWith(code + ":") && pending.substring(9).matches("[0-9a-f]{64}")) return pending.substring(9);
+        byte[] bytes = new byte[32];
+        new SecureRandom().nextBytes(bytes);
+        StringBuilder hex = new StringBuilder(64);
+        for (byte b : bytes) hex.append(Character.forDigit((b >>> 4) & 15, 16)).append(Character.forDigit(b & 15, 16));
+        String token = hex.toString();
+        return save(context, code + ":" + token, true) ? token : "";
     }
     static void clear(Context context) {
         prefs(context).edit().clear().commit();

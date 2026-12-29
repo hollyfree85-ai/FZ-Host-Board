@@ -39,15 +39,27 @@ public final class GatewayService extends Service {
         key=supplied;startForeground(1,notification("Connecting to restaurant…"));
         if(!registered){
             IntentFilter received=new IntentFilter(Telephony.Sms.Intents.SMS_RECEIVED_ACTION);
-            if(Build.VERSION.SDK_INT>=33){registerReceiver(incoming,received,"android.permission.BROADCAST_SMS",null,Context.RECEIVER_EXPORTED);registerReceiver(sent,new IntentFilter(SENT),Context.RECEIVER_NOT_EXPORTED);}
-            else{registerReceiver(incoming,received,"android.permission.BROADCAST_SMS",null);registerReceiver(sent,new IntentFilter(SENT));}
+            // Each part has a distinct fzsms://callback/<id>/<part> PendingIntent.
+            IntentFilter resultFilter=new IntentFilter(SENT);
+            resultFilter.addDataScheme("fzsms");
+            resultFilter.addDataAuthority("callback",null);
+            if(Build.VERSION.SDK_INT>=33){registerReceiver(incoming,received,"android.permission.BROADCAST_SMS",null,Context.RECEIVER_EXPORTED);registerReceiver(sent,resultFilter,Context.RECEIVER_NOT_EXPORTED);}
+            else{registerReceiver(incoming,received,"android.permission.BROADCAST_SMS",null);registerReceiver(sent,resultFilter);}
             registered=true;
         }
-        if(!running){running=true;work.scheduleWithFixedDelay(()->{try{if(checkSelfPermission(Manifest.permission.SEND_SMS)!=PackageManager.PERMISSION_GRANTED||checkSelfPermission(Manifest.permission.RECEIVE_SMS)!=PackageManager.PERMISSION_GRANTED||!SubscriptionManager.isValidSubscriptionId(SubscriptionManager.getDefaultSmsSubscriptionId()))throw new IOException("SMS SIM or permissions unavailable");poll();notifications.notify(1,notification("Online · waiting for Host"));}catch(Exception e){notifications.notify(1,notification("Offline / not enabled · check connection"));}},0,5,TimeUnit.SECONDS);}
+        if(!running){running=true;work.scheduleWithFixedDelay(()->{try{if(checkSelfPermission(Manifest.permission.SEND_SMS)!=PackageManager.PERMISSION_GRANTED||checkSelfPermission(Manifest.permission.RECEIVE_SMS)!=PackageManager.PERMISSION_GRANTED||SubscriptionManager.getDefaultSmsSubscriptionId()<0)throw new IOException("SMS SIM or permissions unavailable");String state=poll();notifications.notify(1,notification(state));}catch(Exception e){notifications.notify(1,notification("Offline / not enabled · check connection"));}},0,5,TimeUnit.SECONDS);}
         return START_STICKY;
+    }
+    static boolean pair(String code,String token)throws Exception{
+        if(!code.matches("[0-9]{8}")||!token.matches("[0-9a-f]{64}"))return false;
+        JSONObject result=request("gateway/pair",new JSONObject().put("code",code),token);
+        return Boolean.TRUE.equals(result.opt("ok"));
     }
     private JSONObject api(String route,JSONObject body)throws Exception{
         if(!running||key.isEmpty())throw new IOException("Stopped");
+        return request(route,body,key);
+    }
+    private static JSONObject request(String route,JSONObject body,String key)throws Exception{
         HttpsURLConnection c=(HttpsURLConnection)new URL(BASE+route).openConnection();
         try{
             c.setRequestMethod("POST");c.setConnectTimeout(8000);c.setReadTimeout(8000);c.setDoOutput(true);c.setInstanceFollowRedirects(false);c.setRequestProperty("Authorization","Bearer "+key);c.setRequestProperty("Content-Type","application/json");
@@ -57,12 +69,14 @@ public final class GatewayService extends Service {
         }finally{c.disconnect();}
     }
     private static String normalize(String phone){String d=phone==null?"":phone.replaceAll("[^0-9]","");if(d.length()==11&&d.startsWith("1"))d=d.substring(1);return d.matches("[2-9][0-9]{9}")?"+1"+d:"";}
-    private void poll()throws Exception{
+    private String poll()throws Exception{
         // Report an SMS dispatch result that could not reach the server. Never resend SMS.
         android.content.SharedPreferences outcomes=getSharedPreferences("outcome",MODE_PRIVATE);
         for(Map.Entry<String,?> entry:outcomes.getAll().entrySet()){try{api("gateway/status",new JSONObject().put("id",entry.getKey()).put("status",entry.getValue()));outcomes.edit().remove(entry.getKey()).apply();}catch(Exception e){break;}}
         JSONObject result=api("gateway/poll",new JSONObject()),job=result.optJSONObject("job");
+        if(result.optBoolean("connectionOnly",false))return "Online · connection test only · SMS off";
         if(job!=null)dispatch(job);
+        return result.optBoolean("trial",false)?"Online · SMS test number only":"Online · waiting for Host";
     }
     private void outcome(String id,String status){
         getSharedPreferences("outcome",MODE_PRIVATE).edit().putString(id,status).commit();
@@ -103,10 +117,12 @@ public final class GatewayService extends Service {
         PendingResult pending=goAsync();
         try{work.execute(()->{try{
             JSONObject allowed=api("gateway/allowlist",new JSONObject());
+            boolean trial=allowed.optBoolean("trial",false);
+            if(trial&&!body.trim().matches("(?i)(CONFIRM|NEARBY|STOP|STOPALL|UNSUBSCRIBE|END|QUIT|CANCEL SMS)[.!]?"))return;
             String normalized=body.trim().toUpperCase(Locale.US).replaceAll("[.!]+$","");
             boolean stop=normalized.matches("STOP|STOPALL|UNSUBSCRIBE|END|QUIT|CANCEL SMS");
             if(contains(allowed.optJSONArray("phones"),phone)||(stop&&contains(allowed.optJSONArray("stopOnly"),phone)))
-                api("gateway/inbound",new JSONObject().put("phone",phone).put("body",body).put("receivedAt",at));
+                api("gateway/inbound",new JSONObject().put("phone",phone).put("body",trial?normalized:body).put("receivedAt",at));
         }catch(Exception ignored){}finally{pending.finish();}});}catch(RejectedExecutionException e){pending.finish();}
     }};
     @Override public void onDestroy(){running=false;key="";if(registered){unregisterReceiver(incoming);unregisterReceiver(sent);}if(work!=null)work.shutdownNow();super.onDestroy();}
