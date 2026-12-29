@@ -6,6 +6,10 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.os.Build;
+import android.os.PowerManager;
+import android.provider.Settings;
+import android.net.Uri;
+import android.content.SharedPreferences;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -16,7 +20,9 @@ import java.lang.ref.WeakReference;
 public final class MainActivity extends Activity {
     private EditText key;
     private TextView status;
-    private Button start, stop;
+    private Button start, stop, battery;
+    private TextView batteryStatus;
+    private CheckBox restart;
     // Accessed only on the UI thread. Rotation must not start a second pairing.
     private static WeakReference<MainActivity> visible=new WeakReference<>(null);
     private static boolean pairing, startWhenVisible;
@@ -42,14 +48,48 @@ public final class MainActivity extends Activity {
         stop=new Button(this);stop.setText("DISCONNECT");panel.addView(stop);
         status=new TextView(this);status.setTextSize(17);status.setPadding(0,pad/2,0,0);
         status.setText(GatewayCredentials.load(this).isEmpty()?"Enter the code from the tablet.":"Connection saved. Check the gateway notification or tap CONNECT / START.");panel.addView(status);
+        SharedPreferences settings=getSharedPreferences("gateway_settings",MODE_PRIVATE);
+        batteryStatus=new TextView(this);
+        batteryStatus.setTextSize(15);
+        batteryStatus.setPadding(0,pad,0,pad/3);
+        panel.addView(batteryStatus);
+        battery=new Button(this);
+        battery.setOnClickListener(v->openBatterySettings());
+        panel.addView(battery);
+        restart=new CheckBox(this);
+        restart.setText("Restart the gateway after reboot and first unlock");
+        restart.setChecked(settings.getBoolean("restart",false));
+        restart.setOnCheckedChangeListener((button,enabled)->settings.edit().putBoolean("restart",enabled).apply());
+        panel.addView(restart);
         scroll.addView(panel);setContentView(scroll);
         start.setOnClickListener(v->connect());
         stop.setOnClickListener(v->{
             if(pairing)return;
+            restart.setChecked(false);
             GatewayCredentials.clear(this);
             stopService(new Intent(this,GatewayService.class));
             key.setText("");status.setText("Disconnected. No messages will be sent from FZ.");
         });
+    }
+    private boolean unrestricted(){
+        return getSystemService(PowerManager.class).isIgnoringBatteryOptimizations(getPackageName());
+    }
+    @Override protected void onResume(){
+        super.onResume();
+        boolean enabled=unrestricted();
+        batteryStatus.setText(enabled
+            ?"Background battery access allowed. Keep this phone charged during service."
+            :"To receive jobs with the screen locked, allow background battery use. This uses more power.");
+        battery.setText(enabled?"BATTERY SETTINGS":"ALLOW BACKGROUND BATTERY USE");
+    }
+    private void openBatterySettings(){
+        try{
+            if(unrestricted())startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
+            else startActivity(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,Uri.parse("package:"+getPackageName())));
+        }catch(RuntimeException unavailable){
+            try{startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+getPackageName())));}
+            catch(RuntimeException ignored){batteryStatus.setText("Open Android Settings → Apps → FZ SMS Gateway → Battery.");}
+        }
     }
     @Override protected void onStart(){
         super.onStart();

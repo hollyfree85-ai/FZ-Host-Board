@@ -30,7 +30,7 @@ final class GatewayCredentials {
                 .build());
         return generator.generateKey();
     }
-    static boolean save(Context context, String value) {
+    static synchronized boolean save(Context context, String value) {
         return save(context, value, false);
     }
     private static boolean save(Context context, String value, boolean pending) {
@@ -71,7 +71,7 @@ final class GatewayCredentials {
         String token = hex.toString();
         return save(context, code + ":" + token, true) ? token : "";
     }
-    static void clear(Context context) {
+    static synchronized void clear(Context context) {
         prefs(context).edit().clear().commit();
     }
 }
