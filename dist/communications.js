@@ -65,7 +65,9 @@ class HostCommunications{
   const list=document.getElementById('reservationList');if(!list)return;
   const now=this.connection.now();
   for(const card of list.querySelectorAll('[data-res-row]')){
-   this.updateReservationTexts(card,this.reservations?.[card.dataset.resRow],now);
+   const record=this.reservations?.[card.dataset.resRow];
+   this.updateReservationTexts(card,record,now);
+   this.updateReservationReopen(card,record,now);
   }
  }
  openReservationText(id,kind){
@@ -101,7 +103,7 @@ class HostCommunications{
      if(!board?.live||!board.config)throw Error('Current Board is unavailable.');
      const current=board.reservations?.[id]||null;
      if(this.reservationStamp(current)!==stamp)throw Error('Reservation changed on another device. Reopen it and try again.');
-     const next=change(current,at);let live=board.live;
+     const next=change(current,at,board);let live=board.live;
      if(next?.status==='deleted'&&current?.status!=='deleted'&&options.releaseAcknowledged!==3)throw Error('Complete all three reservation deletion confirmations first.');
      const releasing=current&&!ReservationQuota.released(current)&&ReservationQuota.released(next);
      if(releasing){
@@ -124,7 +126,7 @@ class HostCommunications{
     }catch(error){failure=error;return;}
    });
    if(!result.committed)throw failure||Error('Reservation was not saved.');
-   void this.syncReservationSms(id);
+   if(!options.skipSmsSync)void this.syncReservationSms(id);
   }finally{this.reservationSaving=false;}
  }
  async finishReservation(id,action){
@@ -132,6 +134,54 @@ class HostCommunications{
   const party=ReservationQuota.linkedParty(this.connection.state,id,old),guard={releaseAcknowledged:action==='delete'?3:0,partyId:party?.id||'',partyVersion:party?.version||0};
   if(action==='delete'&&!ReservationQuota.confirmReservationDelete(message=>confirm(message),old.name+' · '+old.people+' guests · '+old.date+' '+old.time))return;
   try{await this.changeReservation(id,old,(current,at)=>action==='delete'?{...current,status:'deleted',statusBeforeDelete:current.status||'scheduled',deletedAt:at,updatedAt:at}:{...current,status:'completed',completedAt:at,updatedAt:at},guard);this.reservationFeedback(action==='delete'?'RESERVATION DELETED · UNDO AVAILABLE FOR 72 HOURS':'RESERVATION DONE');}catch(error){this.reservationFeedback(error.message,true);}
+ }
+
+ canReopenReservation(r,now){
+  return !!r&&!!this.isEntered?.()&&!!this.isManager?.()&&/^(complete|completed|done)$/i.test(r.status||'')&&HostCore.reservationTime(r.date,r.time)>now;
+ }
+ updateReservationReopen(card,r,now){
+  let button=card.querySelector('[data-res-reopen]');
+  if(!this.canReopenReservation(r,now)){button?.remove();return;}
+  const id=card.dataset.resRow;
+  if(!button){
+   button=document.createElement('button');button.type='button';button.dataset.resReopen=id;button.textContent='Reopen reservation';
+   button.onclick=()=>{if(card.classList.contains('editing'))return this.toast('Save or cancel the reservation edit first.');void this.reopenReservation(id);};
+   const del=card.querySelector('[data-res-delete]');del?.before(button);
+  }
+  const linked=!!ReservationQuota.linkedParty(this.connection.state,id,r);
+  if(button.disabled!==linked)button.disabled=linked;
+  if(linked)button.title='A party is still seated on the Floor.';else button.removeAttribute('title');
+ }
+ refreshReservationReopen(){
+  const list=document.getElementById('reservationList');if(!list)return;
+  const now=this.connection.now();
+  for(const card of list.querySelectorAll('[data-res-row]'))this.updateReservationReopen(card,this.reservations?.[card.dataset.resRow],now);
+ }
+ async reopenReservation(id){
+  const old=this.reservations?.[id],now=this.connection.now();
+  if(!this.isEntered?.()||!this.isManager?.())return this.reservationFeedback('Manager / Owner authorization is required.',true);
+  if(!this.canReopenReservation(old,now))return this.reservationFeedback('Only a completed reservation with a future time can be reopened.',true);
+  if(this.reservationSaving)return this.reservationFeedback('A reservation change is still saving.',true);
+  if(ReservationQuota.linkedParty(this.connection.state,id,old))return this.reservationFeedback('A party is still seated on the Floor. Review the Floor before reopening.',true);
+  if(!confirm('REOPEN RESERVATION?\n\n'+old.name+' · '+old.people+' guests · '+ReservationFlow.appointmentLabel(old)+' (Huntsville time)\n\nThis restores the original booking without changing the Floor or sending an SMS.'))return;
+  try{
+   await this.changeReservation(id,old,(current,at,board)=>{
+    const reopenedAt=this.connection.now();
+    if(!this.isEntered?.()||!this.isManager?.())throw Error('Manager / Owner authorization is required.');
+    if(!this.canReopenReservation(current,reopenedAt))throw Error('Only a completed reservation with a future time can be reopened.');
+    if(ReservationQuota.linkedParty(board.live,id,current))throw Error('A party is still seated on the Floor. Review the Floor before reopening.');
+    // Retain historical links as audit markers, not active party ownership.
+    const partyIds=[...HostCore.list(current.reopenedPartyIds),current.partyId,current.quotaRelease?.partyId];
+    for(const shift of Object.values(board.live.shifts||{}))for(const row of HostCore.list(shift?.rows))for(const entry of HostCore.list(row?.entries))if(entry?.reservationId===id)partyIds.push(entry.id);
+    for(const undo of Object.values(board.live.undo||{}))if(undo?.party?.reservationId===id||undo?.entry?.reservationId===id)partyIds.push(undo.party?.id,undo.entry?.id);
+    const unique=[...new Set(partyIds.filter(value=>typeof value==='string'&&value.length))];
+    const next={...current,status:'scheduled',updatedAt:reopenedAt,reopenedAt};
+    if(unique.length)next.reopenedPartyIds=unique;else delete next.reopenedPartyIds;
+    for(const key of ['completedAt','doneAt','seatedAt','quotaRelease','partyId'])delete next[key];
+    return next;
+   },{skipSmsSync:true});
+   this.reservationFeedback('RESERVATION REOPENED · ORIGINAL SMS HISTORY RETAINED');
+  }catch(error){this.reservationFeedback(error.message,true);}
  }
 
  openReservationUndo(){const e=this.escape;this.openDialog('Undo Deleted Reservations','<p class="helper">Restore complete reservation details, including the phone number, within 3 days (72 hours) after deletion.</p><div id="reservationUndoList"></div><button id="backToReservations" class="full">BACK TO RESERVATIONS</button>');const render=()=>{const box=document.getElementById('reservationUndoList');if(!box)return;const rows=Object.entries(this.reservations||{}).filter(([,r])=>HostCore.reservationUndoAvailable(r,this.connection.now())).sort((a,b)=>(b[1].deletedAt||0)-(a[1].deletedAt||0));box.innerHTML=rows.map(([id,r])=>`<div class="panel-info"><b>${e(r.name)}</b> · ${e(r.date)} · ${e(r.time)} · ${r.people} guests<br>${e(r.phone||r.email||'No contact recorded')}<br><small>Undo expires: ${e(new Date(HostCore.reservationUndoExpiry(r)).toLocaleString('en-US',{timeZone:'America/Chicago'}))} (Huntsville)</small><button class="primary full" data-res-restore="${e(id)}">RESTORE RESERVATION</button></div>`).join('')||'<p>No deleted reservations available to restore. Reservations permanently deleted before this update may not be available.</p>';box.querySelectorAll('[data-res-restore]').forEach(b=>b.onclick=async()=>{const id=b.dataset.resRestore,old=this.reservations[id];if(old?.status!=='deleted')return this.toast('Reservation was already restored or changed.');b.disabled=true;try{await this.changeReservation(id,old,(current,at)=>{if(!HostCore.reservationUndoAvailable(current,this.connection.now()))throw Error('The 72-hour recovery period has expired.');const next={...current,status:current.statusBeforeDelete||'scheduled',updatedAt:at};delete next.deletedAt;delete next.statusBeforeDelete;return next;});this.reservationFeedback('RESERVATION RESTORED · PHONE RETAINED');render();}catch(error){b.disabled=false;this.reservationFeedback(error.message,true);}});};this.drawReservationUndo=render;document.getElementById('backToReservations').onclick=()=>this.openReservations();render();}
@@ -160,7 +210,7 @@ class HostCommunications{
    if(date.value===this.reservationPageDay)date.value=day;
    this.reservationPageDay=day;
    this.drawReservations?.();
-  }
+  }else this.refreshReservationReopen();
  }
  showReservationPage(){
   const $=id=>document.getElementById(id),page=$('reservations'),e=this.escape;
@@ -239,6 +289,7 @@ class HostCommunications{
      if(!Number.isFinite(expires))return true;
      if(now>=expires)return false;
      this.reservationListExpiresAt=Math.min(this.reservationListExpiresAt,expires);
+     if(this.canReopenReservation(r,now))this.reservationListExpiresAt=Math.min(this.reservationListExpiresAt,expires-60*60000);
      return true;
     })
     .sort(([,a],[,b])=>(a.date+' '+a.time).localeCompare(b.date+' '+b.time));
@@ -274,6 +325,7 @@ class HostCommunications{
    for(const [id,card] of old)if(!visible.has(id))card.remove();
    if(!rows.length){list.innerHTML='<p class="res-empty">No reservations for this date range.</p>';return;}
    list.querySelector('.res-empty')?.remove();
+   this.refreshReservationReopen();
    if(!editing){
     const current=new Map([...list.children].map(card=>[card.dataset.resRow,card]));
     rows.forEach(([id],i)=>{const card=current.get(id);if(card!==list.children[i])list.insertBefore(card,list.children[i]||null);});
@@ -368,6 +420,7 @@ class HostCommunications{
   button('details').onclick=()=>this.openReservationDetails(id);
   button('edit').onclick=()=>this.editReservation(card,id,r);
   button('delete').onclick=()=>this.finishReservation(id,'delete');
+  this.updateReservationReopen(card,r,this.connection.now());
   return card;
  }
  bindSpecialHours(date,time,hint,original){
