@@ -442,12 +442,28 @@ class HostCommunications{
   const fields=[['name','Guest name','text',100],['date','Date','date'],['time','Time','time'],['people','Guests','number'],
    ['phone','Phone','tel',40],['email','Email','email',254],['table','Table','text'],['note','Notes','text',300]];
   editor.innerHTML=`<div class="res-fields">${fields.map(([k,title,type,max])=>`<label>${title}<input type="${type}" data-res-field="${k}" value="${e(original[k]??'')}" ${max?'maxlength="'+max+'"':''} ${k==='people'?'min="6" max="120"':''} ${['name','date','time','people'].includes(k)?'required':''}></label>`).join('')}</div>
+   <label class="res-consent"><input data-edit-sms-consent type="checkbox"><span>Guest agreed to reservation reminder texts at this number. Message/data rates may apply. STOP to opt out.</span></label>
    <p class="res-help" data-edit-hours role="status" hidden></p>
    <p role="alert" class="reservation-save-error" data-edit-conflict hidden>Updated on another device. Cancel this edit to see the latest reservation.</p>
    <div class="res-buttons"><button type="button" data-res-cancel>Cancel edit</button><button type="submit" class="primary" data-res-save="${e(id)}">Save changes</button></div>`;
   card.append(editor);
   this.bindSpecialHours(editor.querySelector('[data-res-field=date]'),editor.querySelector('[data-res-field=time]'),editor.querySelector('[data-edit-hours]'),original);
   const save=editor.querySelector('[data-res-save]'),cancel=editor.querySelector('[data-res-cancel]');
+  const phoneInput=editor.querySelector('[data-res-field=phone]'),consent=editor.querySelector('[data-edit-sms-consent]');
+  const recordedConsent=(r,phone)=>{
+   const saved=r?.smsConsent||r?.online?.contactConsent;
+   return !!phone&&!!saved?.at&&ReservationFlow.phone(saved.phone)===phone;
+  };
+  let consentPhone;
+  const reviewConsent=()=>{
+   const phone=ReservationFlow.phone(phoneInput.value);
+   if(phone===consentPhone)return;
+   consentPhone=phone;
+   consent.checked=consent.disabled=recordedConsent(original,phone);
+  };
+  phoneInput.addEventListener('input',reviewConsent);
+  phoneInput.addEventListener('change',reviewConsent);
+  reviewConsent();
   const validate=()=>{
    const n=Number(editor.querySelector('[data-res-field=people]').value);
    save.disabled=!editor.querySelector('[data-edit-conflict]').hidden||!Number.isInteger(n)||n<6||n>120;
@@ -467,9 +483,16 @@ class HostCommunications{
    }
    if(!value.date||!value.time||!value.name||!Number.isInteger(value.people)||value.people<6||value.people>120)return this.toast('Complete date, time, name and 6–120 guests.');
    if(value.table&&!this.connection.config.tables.some(t=>t.id===value.table))return this.toast('Choose a valid table.');
+   reviewConsent();
+   const phone=ReservationFlow.phone(value.phone),attest=consent.checked&&!consent.disabled;
+   if(attest&&!phone)return this.toast('Enter a valid US phone number for SMS.');
    save.disabled=cancel.disabled=true;
    try{
-    await this.changeReservation(id,original,(current,at)=>({...current,...value,updatedAt:at}));
+    await this.changeReservation(id,original,(current,at)=>{
+     const next={...current,...value,updatedAt:at};
+     if(attest&&!recordedConsent(current,phone))next.smsConsent={phone,at,textVersion:'reservation-sms-v2',source:'host-attested'};
+     return next;
+    });
     if(editor.isConnected){close();this.reservationFeedback('RESERVATION SAVED');}
    }catch(error){
     if(editor.isConnected){cancel.disabled=false;validate();this.drawReservations?.();this.reservationFeedback(error.message,true);}
