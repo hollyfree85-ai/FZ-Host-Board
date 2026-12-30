@@ -556,40 +556,71 @@ function addSectionDialog(){
  if(!formation)return toast('Choose a formation first.');
  const {sections,tables}=C.openSectionOptions(board,config);
  const servers=config.servers.filter(name=>!board.rows.some(r=>!r.cut&&C.canonical(r.server).toLowerCase()===C.canonical(name).toLowerCase()));
+ const tableChoices=()=>`<div class="secondary-grid">${tables.map(id=>`<label class="secondary-choice"><input type="checkbox" value="${esc(id)}"> ${esc(id)}</label>`).join('')}</div>`;
  openDialog('Add Section',`<p class="helper">${esc(selectedShift)} · ${esc(formationLabel(formation))}</p>
-  <label for="extraSection">Section</label><select class="field" id="extraSection">${sections.map(sec=>`<option value="${sec}">Section ${sec}</option>`).join('')}</select>
+  <label for="extraSection">Section</label><select class="field" id="extraSection">${sections.map(sec=>`<option value="${esc(sec)}">Section ${esc(sec)}</option>`).join('')}</select>
+  ${sections.length>1?`<details id="extraSectionOptions" class="new-server-box"><summary>Add more sections (optional)</summary><p class="helper">Assign additional available sections to the same arriving server.</p><div class="secondary-grid">${sections.map(sec=>`<label class="secondary-choice"><input type="checkbox" data-extra-section value="${esc(sec)}"> S${esc(sec)}</label>`).join('')}</div></details>`:''}
   <label for="extraServer">Arriving server</label><select class="field" id="extraServer"><option value="">Choose employee…</option>${servers.map(name=>`<option value="${esc(name)}">${esc(C.staffName(name))}</option>`).join('')}</select>
   ${cutTimeField(null)}
-  <fieldset id="extraTables"><legend>Tables in this section</legend><div class="secondary-grid">${tables.map(id=>`<label class="secondary-choice"><input type="checkbox" value="${esc(id)}"> ${esc(id)}</label>`).join('')}</div></fieldset>
+  <fieldset id="extraTables"><legend>Tables in this section</legend>${tableChoices()}</fieldset>
+  <div id="extraAdditionalTables" class="secondary-categories"></div>
   <p class="helper" id="extraSummary" role="status"></p><button id="saveExtraSection" class="primary full" type="button">ADD SECTION</button>
   <button id="returnToSetup" class="full" type="button">Back to Formation &amp; Servers</button>`);
- const boxes=[...$('extraTables').querySelectorAll('input')];
- const selected=()=>boxes.filter(box=>box.checked).map(box=>box.value);
+ let renderedPrimary='';const edited=new Set();
+ const checkboxes=root=>[...root.querySelectorAll('input[type="checkbox"]')];
+ const additional=[...$('modalBody').querySelectorAll('[data-extra-section]')];
+ const groups=()=>[{section:renderedPrimary,root:$('extraTables')},...Array.from($('extraAdditionalTables').querySelectorAll('[data-extra-group]'),root=>({section:root.dataset.extraGroup,root}))].filter(group=>group.section);
+ const selected=()=>groups().map(group=>({section:group.section,tables:checkboxes(group.root).filter(box=>box.checked).map(box=>box.value)}));
  function update(){
-  const count=selected().length;
-  $('extraSummary').textContent=!sections.length?'All sections are already in use.':!tables.length?'No unassigned tables in this formation.':count+' table'+(count===1?'':'s')+' selected';
-  $('saveExtraSection').disabled=!$('extraSection').value||!$('extraServer').value||!count;
+  const choices=selected(),count=choices.reduce((sum,group)=>sum+group.tables.length,0);
+  const used=new Set(choices.flatMap(group=>group.tables));
+  for(const group of groups()){
+   const others=new Set(choices.filter(choice=>choice.section!==group.section).flatMap(choice=>choice.tables));
+   for(const box of checkboxes(group.root))box.disabled=!box.checked&&others.has(box.value);
+  }
+  $('extraSummary').textContent=!sections.length?'All sections are already in use.':!tables.length?'No unassigned tables in this formation.':choices.length>1?choices.length+' sections · '+count+' tables selected'+(choices.some(group=>!group.tables.length)?' · Choose tables in every section.':''):count+' table'+(count===1?'':'s')+' selected';
+  $('saveExtraSection').disabled=!$('extraSection').value||!$('extraServer').value||!count||used.size!==count||choices.some(group=>!group.tables.length);
  }
- function suggest(){
-  const sec=$('extraSection').value;
-  const templates=Object.values(config.formations).filter(form=>form[sec]).sort((a,b)=>Object.keys(a).length-Object.keys(b).length);
-  const suggested=C.list(templates[0]?.[sec]);
-  boxes.forEach(box=>{box.checked=suggested.includes(box.value);});
+ function drawGroups(){
+  const drafts=new Map(selected().map(group=>[group.section,group.tables]));
+  const primary=$('extraSection').value;
+  for(const box of additional){box.disabled=box.value===primary;if(box.disabled)box.checked=false;}
+  const extraSections=additional.filter(box=>box.checked).map(box=>box.value);
+  const chosen=[primary,...extraSections].filter(Boolean);
+  for(const section of edited)if(!chosen.includes(section))edited.delete(section);
+  renderedPrimary=primary;
+  $('extraTables').querySelector('legend').textContent=extraSections.length?'Tables in Section '+primary:'Tables in this section';
+  $('extraAdditionalTables').innerHTML=extraSections.map(sec=>`<fieldset class="secondary-category" data-extra-group="${esc(sec)}"><legend>Tables in Section ${esc(sec)}</legend>${tableChoices()}</fieldset>`).join('');
+  // For multiple sections use one coherent template when possible. In particular,
+  // the full S2/S3/S4/S5 layout has all of the S3 and S5 tables (including E4/R7).
+  const forms=Object.values(config.formations);
+  const common=chosen.length>1?(chosen.every(sec=>config.formations['4 SERVER']?.[sec])?config.formations['4 SERVER']:forms.filter(form=>chosen.every(sec=>form[sec])).sort((a,b)=>Object.keys(a).length-Object.keys(b).length)[0]):null;
+  const claimed=new Set();
+  const ordered=groups().sort((a,b)=>Number(edited.has(b.section))-Number(edited.has(a.section)));
+  for(const group of ordered){
+   const templates=forms.filter(form=>form[group.section]).sort((a,b)=>Object.keys(a).length-Object.keys(b).length);
+   const ids=edited.has(group.section)&&drafts.has(group.section)?drafts.get(group.section):C.list((common||templates[0])?.[group.section]);
+   for(const box of checkboxes(group.root)){box.checked=ids.includes(box.value)&&!claimed.has(box.value);if(box.checked)claimed.add(box.value);}
+   group.root.onchange=()=>{edited.add(group.section);update();};
+  }
   update();
  }
  if(sections.includes('6'))$('extraSection').value='6';
- $('extraSection').onchange=suggest;$('extraServer').onchange=update;$('extraTables').onchange=update;
+ $('extraSection').onchange=drawGroups;$('extraServer').onchange=update;
+ for(const box of additional)box.onchange=drawGroups;
  $('returnToSetup').onclick=setupDialog;
  $('saveExtraSection').onclick=async()=>{
-  const button=$('saveExtraSection'),section=$('extraSection').value,server=$('extraServer').value;
+  const button=$('saveExtraSection'),section=$('extraSection').value,server=$('extraServer').value,choices=selected();
+  if(button.disabled)return;
   button.disabled=true;
   try{
-   const result=await send('ADD_SECTION',{formation,section,server,tables:selected(),cutTime:$('modalBody').querySelector('[data-cut-time]').value},{keepDialog:true,message:'SECTION '+section+' ADDED · '+C.staffName(server)});
+   const coverage=choices.length>1?{sections:choices}:{section,tables:choices[0]?.tables||[]};
+   const result=await send('ADD_SECTION',{formation,server,...coverage,cutTime:$('modalBody').querySelector('[data-cut-time]').value},{keepDialog:true,message:(choices.length>1?'SECTIONS '+choices.map(group=>group.section).join(' / '):'SECTION '+section)+' ADDED · '+C.staffName(server)});
    if(result)setupDialog();
   }catch{/* send displays the transaction error. */}
   finally{if(button.isConnected)update();}
  };
- suggest();
+ drawGroups();
 }
 function joinDialog(){openDialog('Breaking Section',`<label for="joinServer">Arriving server</label><input id="joinServer" class="field" list="employeeNames"><datalist id="employeeNames">${config.servers.map(s=>`<option value="${esc(C.staffName(s))}">`).join('')}</datalist><label for="joinSection">Section label</label><input id="joinSection" class="field" placeholder="e.g. 4B"><label>Transfer these table assignments</label><div class="secondary-grid">${config.tables.map(t=>`<label class="secondary-choice"><input type="checkbox" name="joinTable" value="${esc(t.id)}">${esc(t.id)}</label>`).join('')}</div><p class="helper">The new employee joins at the end of the rotation. Existing parties keep their original server.</p><button id="saveJoin" class="primary full">BREAK SECTION + ADD SERVER</button>`);$('saveJoin').onclick=()=>{
  const typed=$('joinServer').value.trim(), matches=config.servers.filter(s=>C.staffName(s).toLowerCase()===typed.toLowerCase());
@@ -617,9 +648,18 @@ function drawTableHistory(){
 }
 
 function cutDialog(){
- const rows=C.list(shiftBoard()?.rows);
- openDialog('Cut / Uncut Employee','<button id="reviewPmCut" class="full">EDIT CUT TIMES</button>'+rows.map(row=>`<div class="form-row"><label><b>${esc(C.staffName(row.server))} · ${esc(row.section)}</b><br>${esc(row.workShift||selectedShift)}${row.cutTime?' · '+esc(boardCutLabel(row)):''}</label><button data-cut="${esc(row.id)}" class="${row.cut?'primary':''}">${row.cut?'UNCUT':'CUT EMPLOYEE'}</button></div>`).join(''));
+ const board=shiftBoard(),rows=C.list(board?.rows),suggested=C.suggestTwoServerFormation(board,config);
+ const reviewedShift=selectedShift,reviewedDay=state?.day;
+ const rowSignature=b=>JSON.stringify(C.list(b?.rows).map(r=>[r.id,r.server,r.section,r.cut]));
+ const reviewedRows=rowSignature(board);
+ openDialog('Cut / Uncut Employee','<button id="reviewPmCut" class="full">EDIT CUT TIMES</button>'+rows.map(row=>`<div class="form-row"><label><b>${esc(C.staffName(row.server))} · ${esc(row.section)}</b><br>${esc(row.workShift||selectedShift)}${row.cutTime?' · '+esc(boardCutLabel(row)):''}</label><button data-cut="${esc(row.id)}" class="${row.cut?'primary':''}">${row.cut?'UNCUT':'CUT EMPLOYEE'}</button></div>`).join('')+(suggested?`<div class="new-server-box"><b>Suggested Formation: ${esc(formationLabel(suggested.formation))}</b><p class="helper">${Object.entries(suggested.servers).filter(([,server])=>server).map(([sec,server])=>esc(sec+' · '+C.staffName(server))).join(' · ')}</p><p class="helper">Review and save to change formation. Existing rotation and parties stay with their servers.</p><button id="suggestedFormationReview" class="primary full" type="button">REVIEW SUGGESTED FORMATION</button></div>`:''));
  $('reviewPmCut').onclick=setupDialog;
+ if(suggested)$('suggestedFormationReview').onclick=()=>{
+  if(!requireManager()||!$('roleGate').hidden)return;
+  const current=shiftBoard(),recommendation=C.suggestTwoServerFormation(current,config);
+  if(selectedShift!==reviewedShift||state?.day!==reviewedDay||rowSignature(current)!==reviewedRows||JSON.stringify(recommendation)!==JSON.stringify(suggested)){toast('Formation changed. Review current employees again.');cutDialog();return;}
+  formationDialog(suggested.formation,suggested.servers);
+ };
  for(const button of $('modalBody').querySelectorAll('[data-cut]')){
   const row=rows.find(r=>r.id===button.dataset.cut);
   button.onclick=()=>{
@@ -629,7 +669,7 @@ function cutDialog(){
  }
 }
 
-function formationDialog(preferredFormation){const original=shiftBoard(),expectedRows=original.rows.map(r=>[r.id,r.server,r.section,r.cut]);openDialog('Edit Formation',`<p class="helper"><b>Current Board: ${esc(formationLabel(original.formation))}. Select the new formation, then SAVE FORMATION below to apply it.</b></p><p class="helper">Choose the new formation and assign each section. Rotation, parties and SKIPs follow the same server. Unassigned servers remain CUT with their existing entries.</p><label for="changeFormation">Formation</label><select id="changeFormation" class="field">${Object.keys(config.formations).map(k=>`<option value="${esc(k)}" ${k===(preferredFormation||original.formation)?'selected':''}>${esc(formationLabel(k))}</option>`).join('')}</select><div id="changeFormationRows"></div><button id="saveFormationChange" class="primary full">SAVE FORMATION · KEEP ROTATION</button>`);const draw=()=>{const form=C.shiftFormation(original,config,$('changeFormation').value),names=[...new Set([...original.rows.map(r=>r.server),...config.servers])];$('changeFormationRows').innerHTML=Object.entries(form).map(([sec,ids])=>{const owner=original.rows.find(r=>!r.cut&&r.section.split(' / ').includes(sec));return `<div class="form-row"><div><b>SECTION ${esc(sec)}</b><p class="helper">${esc(sectionTableSummary($('changeFormation').value,sec,ids))}</p></div><select class="field" data-change-section="${esc(sec)}"><option value="">No server</option>${names.map(name=>`<option value="${esc(name)}" ${name===owner?.server?'selected':''}>${esc(C.staffName(name))}</option>`).join('')}</select>${cutTimeField(owner)}</div>`;}).join('');};$('changeFormation').onchange=draw;draw();
+function formationDialog(preferredFormation,suggestedServers){const original=shiftBoard(),reviewedShift=selectedShift,reviewedDay=state?.day,expectedRows=original.rows.map(r=>[r.id,r.server,r.section,r.cut]);openDialog('Edit Formation',`<p class="helper"><b>Current Board: ${esc(formationLabel(original.formation))}. Select the new formation, then SAVE FORMATION below to apply it.</b></p><p class="helper">Choose the new formation and assign each section. Rotation, parties and SKIPs follow the same server. Unassigned servers remain CUT with their existing entries.</p><label for="changeFormation">Formation</label><select id="changeFormation" class="field">${Object.keys(config.formations).map(k=>`<option value="${esc(k)}" ${k===(preferredFormation||original.formation)?'selected':''}>${esc(formationLabel(k))}</option>`).join('')}</select><div id="changeFormationRows"></div><button id="saveFormationChange" class="primary full">SAVE FORMATION · KEEP ROTATION</button>`);const draw=()=>{const form=C.shiftFormation(original,config,$('changeFormation').value),names=[...new Set([...original.rows.map(r=>r.server),...config.servers])];$('changeFormationRows').innerHTML=Object.entries(form).map(([sec,ids])=>{const prefilled=suggestedServers&&$('changeFormation').value===preferredFormation;const owner=prefilled?original.rows.find(r=>!r.cut&&r.server===suggestedServers[sec]):original.rows.find(r=>!r.cut&&r.section.split(' / ').includes(sec));return `<div class="form-row"><div><b>SECTION ${esc(sec)}</b><p class="helper">${esc(sectionTableSummary($('changeFormation').value,sec,ids))}</p></div><select class="field" data-change-section="${esc(sec)}"><option value="">No server</option>${names.map(name=>`<option value="${esc(name)}" ${name===owner?.server?'selected':''}>${esc(C.staffName(name))}</option>`).join('')}</select>${cutTimeField(owner)}</div>`;}).join('');};$('changeFormation').onchange=draw;draw();
  const root=$('changeFormationRows');
  root.addEventListener('change',event=>{
   const el=event.target;
@@ -641,6 +681,8 @@ function formationDialog(preferredFormation){const original=shiftBoard(),expecte
   }
  });
  $('saveFormationChange').onclick=()=>{
+  if(suggestedServers&&(!requireManager()||!$('roleGate').hidden))return;
+  if(suggestedServers&&(selectedShift!==reviewedShift||state?.day!==reviewedDay||JSON.stringify(C.list(shiftBoard()?.rows).map(r=>[r.id,r.server,r.section,r.cut]))!==JSON.stringify(expectedRows))){toast('Formation changed. Reopen Edit Formation.');return;}
   const servers={},changes=new Map();
   for(const select of root.querySelectorAll('[data-change-section]')){
    servers[select.dataset.changeSection]=select.value;

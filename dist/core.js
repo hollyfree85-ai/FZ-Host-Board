@@ -65,6 +65,34 @@ function openSectionOptions(board,config){
  const tables=list(config.tables).map(t=>t.id).filter(id=>!used.has(id)&&!board.assignments?.[id]&&!fixedSection(config,id)&&!sharedSections(board,config,id).length);
  return {sections,tables};
 }
+// Recommend the combined two-server preset only when live ownership is unambiguous.
+function suggestTwoServerFormation(board,config){
+ const target='2 SERVER',form=config?.formations?.[target];
+ if(!['2 SERVER - 1','2 SERVER - 2','4 SERVER'].includes(board?.formation)||!form||
+    Object.keys(form).length!==3||!['2-4','3-5','BAR'].every(sec=>Object.prototype.hasOwnProperty.call(form,sec)))return null;
+ const rows=list(board?.rows);
+ const diningGroup=section=>{
+  const parts=String(section||'').trim().split(/\s*\/\s*|-/);
+  if(new Set(parts).size!==parts.length)return '';
+  return parts.every(sec=>['2','4'].includes(sec))?'2-4':parts.every(sec=>['3','5'].includes(sec))?'3-5':'';
+ };
+ if(!rows.some(r=>r.cut&&diningGroup(r.section)))return null;
+ const servers={'2-4':'','3-5':'',BAR:''},names=new Set();
+ for(const r of rows.filter(r=>!r.cut)){
+  const name=canonical(r.server),section=String(r.section||'').trim();
+  if(!name||names.has(name.toLowerCase()))return null;
+  names.add(name.toLowerCase());
+  if(section==='BAR'){
+   if(servers.BAR)return null;
+   servers.BAR=name;
+   continue;
+  }
+  const key=diningGroup(section);
+  if(!key||servers[key])return null;
+  servers[key]=name;
+ }
+ return servers['2-4']&&servers['3-5']?{formation:target,servers}:null;
+}
 // Physical section rules are separate from a party's serving employee.
 function rowHasSection(row,section){return String(row?.section||'').split(/\s*\/\s*|-/).includes(section);}
 function sharedSections(board,config,id){return list(config.sectionRules?.shared?.[board?.formation]?.[id]);}
@@ -520,16 +548,24 @@ function reduce(raw,cmd,config,now=cmd.at){let s=normalize(raw,config);if(!cmd.i
   break;}
  case 'ADD_SECTION':{
   if(!b.formation||cmd.formation!==b.formation)fail('The formation changed. Reopen Add Section.','CONFLICT');
-  const sec=String(cmd.section||''),server=canonical(cmd.server),ids=list(cmd.tables);
-  const available=openSectionOptions(b,config);
-  if(!available.sections.includes(sec))fail('This section is already in use or unavailable. Reopen Add Section.','CONFLICT');
+  const server=canonical(cmd.server),available=openSectionOptions(b,config);
+  // The original single-section command is still accepted unchanged.
+  let groups;
+  if(cmd.sections===undefined)groups=[{section:String(cmd.section||''),tables:list(cmd.tables)}];
+  else{
+   if(cmd.section!==undefined||cmd.tables!==undefined||!Array.isArray(cmd.sections)||!cmd.sections.length||
+      cmd.sections.some(g=>!g||typeof g.section!=='string'||!Array.isArray(g.tables)))fail('Choose valid sections and their tables.');
+   groups=cmd.sections;
+  }
+  const sections=groups.map(g=>g.section),ids=groups.flatMap(g=>g.tables);
+  if(new Set(sections).size!==sections.length||!sections.every(sec=>available.sections.includes(sec)))fail('This section is already in use or unavailable. Reopen Add Section.','CONFLICT');
   if(!server||!list(config.servers).includes(server))fail('Choose an arriving server from the staff list.');
   if(b.rows.some(r=>!r.cut&&canonical(r.server).toLowerCase()===server.toLowerCase()))fail('This server already has an active section.','CONFLICT');
-  if(!ids.length||new Set(ids).size!==ids.length||!ids.every(id=>available.tables.includes(id)))fail('Choose available tables. The table assignments may have changed.','CONFLICT');
-  const row={id:'row_'+cmd.id,server,section:sec,cut:false,barAuto:true,entries:[],arrivalOrder:s.revision+1};
+  if(groups.some(g=>!g.tables.length)||new Set(ids).size!==ids.length||!ids.every(id=>available.tables.includes(id)))fail('Choose available tables. The table assignments may have changed.','CONFLICT');
+  const row={id:'row_'+cmd.id,server,section:sections.join(' / '),cut:false,barAuto:true,entries:[],arrivalOrder:s.revision+1};
   if(cmd.cutTime!==undefined)saveCutTime(row,cmd.cutTime);
   b.rows.push(row);
-  (b.addedSections||={})[sec]=ids;
+  for(const g of groups)(b.addedSections||={})[g.section]=g.tables;
   for(const id of ids)b.assignments[id]=row.id;
   break;
  }
@@ -636,7 +672,7 @@ function reduce(raw,cmd,config,now=cmd.at){let s=normalize(raw,config);if(!cmd.i
  const tableChanges=tableHistoryChanges(tableBefore,s,cmd,tableRestore);if(tableChanges.length)s.tableHistory[cmd.id]={day:s.day,at:cmd.at,sequence:Object.keys(s.tableHistory).length+1,changes:tableChanges};
  s.revision=(s.revision||0)+1;s.updatedAt=cmd.at;s.receipts[cmd.id]={type:cmd.type,at:cmd.at};for(const id of Object.keys(s.receipts).sort((a,z)=>s.receipts[z].at-s.receipts[a].at).slice(80))delete s.receipts[id];for(const board of Object.values(s.shifts))syncSectionAssignments(board,config);syncServerScreen(s,cmd,now);return validate(s);
 }
-return {queueDay,prepareWaiting,addWaiting,finishWaiting,shiftAnnouncements,pmStartCooldown,shiftFormation,openSectionOptions,startingTurns,rotationTurns,rowHasSection,sharedSections,fixedSection,tableRows,tableSectionLabel,syncSectionAssignments,sectionFor,isBarSection,barPartyLimit,partyLimit,checkPartyLimit,tableHistoryRows,historyRows,historyStart,historyDayCount,resetBoardDay,reservationUndoExpiry,reservationUndoAvailable,reservationUndoExpired,cutTimeLabel,cutTimeAt,scheduledCuts,placeSectionLabels,copy,list,canonical,staffName,uid,dayAt,reservationTime,reservationDue,initial,normalize,rowOf,autoSkip,slots,sectionOrder,rotationRows,boardTableCount,boardRotationRows,nextBoardRow,recoveryMs,latestSeating,deferredTurn,partyFor,members,risk,reduce,validate};
+return {queueDay,prepareWaiting,addWaiting,finishWaiting,shiftAnnouncements,pmStartCooldown,shiftFormation,openSectionOptions,suggestTwoServerFormation,startingTurns,rotationTurns,rowHasSection,sharedSections,fixedSection,tableRows,tableSectionLabel,syncSectionAssignments,sectionFor,isBarSection,barPartyLimit,partyLimit,checkPartyLimit,tableHistoryRows,historyRows,historyStart,historyDayCount,resetBoardDay,reservationUndoExpiry,reservationUndoAvailable,reservationUndoExpired,cutTimeLabel,cutTimeAt,scheduledCuts,placeSectionLabels,copy,list,canonical,staffName,uid,dayAt,reservationTime,reservationDue,initial,normalize,rowOf,autoSkip,slots,sectionOrder,rotationRows,boardTableCount,boardRotationRows,nextBoardRow,recoveryMs,latestSeating,deferredTurn,partyFor,members,risk,reduce,validate};
 });
 
 
