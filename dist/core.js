@@ -593,6 +593,38 @@ function reduce(raw,cmd,config,now=cmd.at){let s=normalize(raw,config);if(!cmd.i
  case 'CUT':{const r=rowOf(s,sh,cmd.rowId);r.cut=!!cmd.cut;if(r.cut){delete b.deferredTurns?.[r.id];if(r.cutTime)r.reviewedCutTime=r.cutTime;}break;}
  case 'ROW_EDIT':{const r=rowOf(s,sh,cmd.rowId);if(cmd.server){if(canonical(cmd.server)!==canonical(r.server)){delete b.deferredTurns?.[r.id];delete r.cutTime;delete r.reviewedCutTime;}r.server=canonical(cmd.server);}if(cmd.section!=null)r.section=String(cmd.section);if(cmd.barAuto!=null)r.barAuto=!!cmd.barAuto;autoSkip(r,sh);checkSpace(r);break;}
  case 'SKIP':{const r=rowOf(s,sh,cmd.rowId);if(cmd.entryId){const e=r.entries.find(x=>x.id===cmd.entryId);if(!e||e.kind!=='manual')fail('Only a manual SKIP can be removed.');r.entries=r.entries.filter(x=>x.id!==cmd.entryId);}else{const count=cmd.count===undefined?1:Number(cmd.count);if(!Number.isInteger(count)||count<1||count>60)fail('Enter 1–60 skips.');rememberPassedTurn(s,sh,r,config,cmd.at);for(let i=0;i<count;i++)r.entries.push({id:i?cmd.id+'_'+i:cmd.id,kind:'manual',at:cmd.at});}checkSpace(r);break;}
+ case 'SKIP_BEFORE':{
+  const r=rowOf(s,sh,cmd.rowId);
+  if(r.cut||!canonical(r.server))fail('This employee is CUT or unavailable.','CONFLICT');
+  if(isBarSection(r.section))fail('SKIP BEFORE is available for server sections only. BAR AUTO SKIP is unchanged.');
+  const expected=r.entries.map(e=>[e.id,e.kind,e.primary||'',e.people||0]);
+  if(cmd.expectedServer!==r.server||cmd.expectedSection!==r.section||!Array.isArray(cmd.expectedEntries)||JSON.stringify(cmd.expectedEntries)!==JSON.stringify(expected))
+   fail('This Board row changed on another device. Reopen SKIP BEFORE.','CONFLICT');
+  const before=r.entries.findIndex(e=>e.id===cmd.beforeEntryId&&e.kind==='party');
+  if(before<0)fail('The selected table entry is no longer available. Reopen SKIP BEFORE.','CONFLICT');
+  const adding=cmd.count!==undefined,moving=cmd.moveEntryIds!==undefined;
+  if(adding===moving)fail('Choose whether to add or move manual SKIPs.');
+  let skips;
+  if(adding){
+   const count=cmd.count;
+   if(!Number.isInteger(count)||count<1||count>60)fail('Enter 1–60 skips.');
+   skips=Array.from({length:count},(_,i)=>({id:i?cmd.id+'_'+i:cmd.id,kind:'manual',at:cmd.at}));
+  }else{
+   const ids=cmd.moveEntryIds;
+   if(!Array.isArray(ids)||ids.length<1||ids.length>60||ids.some(id=>typeof id!=='string'||!id)||new Set(ids).size!==ids.length)
+    fail('Choose distinct manual SKIPs to move.');
+   const selected=new Set(ids);
+   // Retain each SKIP's original identity, timestamp and relative order.
+   skips=r.entries.slice(before+1).filter(e=>e.kind==='manual'&&selected.has(e.id));
+   if(skips.length!==ids.length)fail('Only manual SKIPs after the selected table can be moved.');
+   r.entries=r.entries.filter(e=>!selected.has(e.id));
+  }
+  // Historical correction only: do not create a new deferred/current turn.
+  // The party entry and any BAR automatic SKIPs remain in their original order.
+  r.entries.splice(before,0,...skips);
+  checkSpace(r);
+  break;
+ }
  case 'BAR_REPAIR':{const r=rowOf(s,sh,cmd.rowId);if(sh!=='PM'||!String(r.section).toUpperCase().includes('BAR'))fail('Choose a PM BAR row.');let count=0,wasDue=false;r.entries=r.entries.filter(e=>{if(e.kind==='auto')return false;if(e.kind==='party'){count++;wasDue=count%2===0;return true;}if(e.kind==='manual'&&wasDue){wasDue=false;return false;}wasDue=false;return true;});r.barAuto=true;autoSkip(r,sh);checkSpace(r);break;}
  case 'CORRECT':{const target=sh==='AM'?'PM':'AM';if(s.shifts[target].rows.some(r=>r.entries.length)||s.shifts[target].rows.length)fail('The target shift is not empty. Clear or review it before correction.');s.shifts[target]=copy(b);s.shifts[sh]=emptyShift();for(const r of s.shifts[target].rows)autoSkip(r,target);Object.values(s.parties).forEach(p=>{if(p.shift===sh)p.shift=target;});Object.values(s.undo).forEach(u=>{if(u.shift===sh){u.shift=target;u.party.shift=target;}});break;}
  case 'CLEAR_SHIFT':{if(!['AM','PM'].includes(cmd.shift))fail('Choose AM or PM.');const ids=new Set(b.rows.flatMap(r=>r.entries.filter(e=>e.kind==='party').flatMap(e=>[e.primary,...list(e.secondary)])));for(const [id,t]of Object.entries(s.tables))if(t.status==='reserved'&&t.holdShift===sh)ids.add(id);for(const p of Object.values(s.parties))if(p.shift===sh){members(p).forEach(id=>ids.add(id));release(s,p);}for(const id of ids)if(s.tables[id]&&!s.tables[id].partyId&&!(s.tables[id].status==='reserved'&&s.tables[id].holdShift!==sh))s.tables[id]={status:'ready'};for(const [id,u]of Object.entries(s.undo))if((u.shift||u.party?.shift)===sh)delete s.undo[id];s.shifts[sh]=emptyShift();break;}

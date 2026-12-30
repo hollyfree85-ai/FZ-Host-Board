@@ -763,3 +763,7 @@ html:not([data-guest-lists="paused"]) nav button[data-pane="historyLog"] { flex-
  #rlRows .rl-row { grid-template-columns:minmax(0,1fr); }
  #reservationLog .rl-tools>* { flex:auto; }
 }
+
+/* Historical SKIP correction: only this added row action and preview. */
+.row-skip-before{grid-column:1/-1;background:#925c0a!important;color:#fff!important;border-color:#d6a94d!important}
+#skipBeforePreview{white-space:pre-line;overflow-wrap:anywhere;line-height:1.5}
