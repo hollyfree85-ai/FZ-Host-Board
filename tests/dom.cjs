@@ -1819,11 +1819,11 @@ test('Host reservation form shows New Year hours for new and edited bookings and
  const shared=fixture();shared.data.app.reservations={r:{name:'Hours',date:'2027-01-01',time:'19:45',people:8}};
  const p=await page(shared);t.after(()=>p.dom.window.close());const w=p.w,d=w.document,$=id=>d.getElementById(id);
  d.querySelector('[data-entry-role="Front Host"]').click();openReservationTab(p);$('addReservation').click();
- for(const [day,max,close] of [['2026-12-31','18:45','8 PM'],['2027-01-01','19:45','9 PM'],['2027-01-02','','']]){
+ for(const [day,min,max,close] of [['2026-12-31','11:00','18:45','8 PM'],['2027-01-01','12:00','19:45','9 PM'],['2027-01-02','','','']]){
   $('resNewDate').value=day;$('resNewDate').dispatchEvent(new w.Event('change'));
-  assert.equal($('resTime').min,max?'11:00':'');assert.equal($('resTime').max,max);assert.equal($('resNewHours').hidden,!max);
+  assert.equal($('resTime').min,min);assert.equal($('resTime').max,max);assert.equal($('resNewHours').hidden,!max);
   assert($('resNewHours').textContent.includes(close));
  }
  $('cancelNewReservation').click();d.querySelector('[data-res-edit="r"]').click();
- assert.equal(d.querySelector('[data-res-field="time"]').max,'19:45');assert.match(d.querySelector('[data-edit-hours]').textContent,/7:45 PM/);assert.deepEqual(p.errors,[]);
+ assert.equal(d.querySelector('[data-res-field="time"]').min,'12:00');assert.equal(d.querySelector('[data-res-field="time"]').max,'19:45');assert.match(d.querySelector('[data-edit-hours]').textContent,/7:45 PM/);assert.deepEqual(p.errors,[]);
 });

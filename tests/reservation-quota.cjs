@@ -131,11 +131,11 @@ test('Only new Host reservations allow 90 minutes, while web bookings and time c
  }
 });
 test('New Year reservations observe local start, inclusive cutoffs and existing notice periods',()=>{
- for(const [date,last,end] of [['2026-12-31','18:45','18:46'],['2027-01-01','19:45','19:46']]){
+ for(const [date,first,before,last,end] of [['2026-12-31','11:00','10:59','18:45','18:46'],['2027-01-01','12:00','11:59','19:45','19:46']]){
   const rule=Q.specialHours(date);
-  assert.equal(rule.first,'11:00');assert.equal(rule.last,last);assert.equal(rule.end,end);
+  assert.equal(rule.first,first);assert.equal(rule.last,last);assert.equal(rule.end,end);
   assert.match(rule.message,/Last reservation/);
-  assert.equal(Q.windowFor(date,'10:59'),null);assert(Q.windowFor(date,'11:00'));
+  assert.equal(Q.windowFor(date,before),null);assert(Q.windowFor(date,first));
   assert.equal(Q.windowFor(date,last).end,end);assert.equal(Q.windowFor(date,end),null);
   for(const newHostReservation of [false,true]){
    const cutoff=C.reservationTime(date,last)-(newHostReservation?90:120)*60000;

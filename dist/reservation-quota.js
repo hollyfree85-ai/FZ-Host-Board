@@ -5,7 +5,7 @@ const holidayHours={
  '2026-12-24':{first:'11:00',last:'19:00',end:'19:01',message:'December 24 hours are 11 AM to 8 PM. Last seating is 7 PM (Huntsville time).'},
  '2026-12-25':{first:'12:00',last:'21:00',end:'21:01',message:'December 25 hours are noon to 10 PM. Last seating is 9 PM (Huntsville time).'},
  '2026-12-31':{first:'11:00',last:'18:45',end:'18:46',message:'Dec 31, 2026 hours are 11 AM to 8 PM. Last reservation at 6:45 PM (Huntsville time).'},
- '2027-01-01':{first:'11:00',last:'19:45',end:'19:46',message:'Jan 1, 2027 hours are 11 AM to 9 PM. Last reservation at 7:45 PM (Huntsville time).'}
+ '2027-01-01':{first:'12:00',last:'19:45',end:'19:46',message:'Jan 1, 2027 hours are 12 PM to 9 PM. Last reservation at 7:45 PM (Huntsville time).'}
 };
 const weekday=date=>new Date(date+'T12:00:00Z').getUTCDay();
 function windowFor(date,time){

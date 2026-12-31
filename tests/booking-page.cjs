@@ -32,7 +32,7 @@ test('holiday opening and last seating follow Huntsville dates, reverting to reg
    ['2026-12-26','11:00','21:30','10:59','21:31'],
    ['2026-12-27','11:00','20:30','10:59','20:31'],
    ['2026-12-31','11:00','18:45','10:59','18:46'],
-   ['2027-01-01','11:00','19:45','10:59','19:46'],
+   ['2027-01-01','12:00','19:45','11:59','19:46'],
    ['2027-01-02','11:00','21:30','10:59','21:31'],
    ['2027-12-24','11:00','21:30','10:59','21:31']
   ]){
@@ -58,7 +58,7 @@ test('holiday opening and last seating follow Huntsville dates, reverting to reg
   now.value='2026-12-26T06:00:00Z';d.dispatchEvent(new p.w.Event('visibilitychange'));
   assert.doesNotMatch(notice.textContent,/Dec 2[45]|Last seating/);
   assert.match(notice.textContent,/Dec 31, 2026 · 11:00 AM – 8:00 PM\. Last reservation at 6:45 PM/);
-  assert.match(notice.textContent,/Jan 1, 2027 · 11:00 AM – 9:00 PM\. Last reservation at 7:45 PM/);
+  assert.match(notice.textContent,/Jan 1, 2027 · 12:00 PM – 9:00 PM\. Last reservation at 7:45 PM/);
   now.value='2027-01-01T05:59:59Z';d.dispatchEvent(new p.w.Event('visibilitychange'));
   assert.match(notice.textContent,/Dec 31, 2026/);
   now.value='2027-01-01T06:00:00Z';d.dispatchEvent(new p.w.Event('visibilitychange'));

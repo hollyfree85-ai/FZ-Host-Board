@@ -6,7 +6,7 @@ const holidays={
  '2026-12-24':{label:'Dec 24',open:'11:00',last:'19:00',close:'20:00'},
  '2026-12-25':{label:'Dec 25',open:'12:00',last:'21:00',close:'22:00'},
  '2026-12-31':{label:'Dec 31, 2026',open:'11:00',last:'18:45',close:'20:00',cutoff:'Last reservation'},
- '2027-01-01':{label:'Jan 1, 2027',open:'11:00',last:'19:45',close:'21:00',cutoff:'Last reservation'}
+ '2027-01-01':{label:'Jan 1, 2027',open:'12:00',last:'19:45',close:'21:00',cutoff:'Last reservation'}
 };
 function clock(value){
  const [hour,minute]=value.split(':');
